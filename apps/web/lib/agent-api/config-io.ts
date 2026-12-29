@@ -9,7 +9,6 @@ import {
   getQualityPreference,
   getSelectionPreference,
   getPreferredLanguage,
-  getDailySweepTime,
   getProwlarrConfig,
   LLM_BASE_URL_SETTING_KEY,
   LLM_API_KEY_SETTING_KEY,
@@ -17,7 +16,6 @@ import {
   QUALITY_PREFERENCE_SETTING_KEY,
   SELECTION_PREFERENCE_SETTING_KEY,
   PREFERRED_LANGUAGE_SETTING_KEY,
-  DAILY_SWEEP_TIME_SETTING_KEY,
   PANSOU_BASE_URL_SETTING_KEY,
   PANSOU_HEALTH_SETTING_KEY,
   PROWLARR_BASE_URL_SETTING_KEY,
@@ -33,7 +31,6 @@ export interface AgentConfigView {
   qualityPreference: string | undefined;
   selectionPreference: string | undefined;
   preferredLanguage: string | undefined;
-  dailySweepTime: string;
   pansouBaseUrl: string | null;
   prowlarr: { baseURL: string; apiKey: string | null } | null;
   tmdbApiKey: string | null;
@@ -58,12 +55,11 @@ export function isMaskedPlaceholder(value: string): boolean {
 export async function readAgentConfig(accountId: string): Promise<AgentConfigView> {
   const settings = getAccountScopedSettings(accountId);
   const repository = getWorkflowRepository();
-  const [llm, quality, selectionPreference, language, sweepTime, prowlarr, storageRows] = await Promise.all([
+  const [llm, quality, selectionPreference, language, prowlarr, storageRows] = await Promise.all([
     getLlmConfig(settings),
     getQualityPreference(settings),
     getSelectionPreference(settings),
     getPreferredLanguage(settings),
-    getDailySweepTime(repository),
     getProwlarrConfig(settings),
     repository.listConnectedStorages(accountId),
   ]);
@@ -90,7 +86,6 @@ export async function readAgentConfig(accountId: string): Promise<AgentConfigVie
     qualityPreference: quality,
     selectionPreference,
     preferredLanguage: language,
-    dailySweepTime: sweepTime,
     pansouBaseUrl: pansou,
     prowlarr: prowlarr.baseURL
       ? { baseURL: prowlarr.baseURL, apiKey: maskSecret(prowlarr.apiKey) }
@@ -110,7 +105,6 @@ export interface AgentConfigWriteInput {
   qualityPreference?: string;
   selectionPreference?: string;
   preferredLanguage?: string;
-  dailySweepTime?: string;
   pansouBaseUrl?: string;
   prowlarr?: { baseURL?: string; apiKey?: string };
   tmdbApiKey?: string;
@@ -132,6 +126,9 @@ export async function writeAgentConfig(
   accountId: string,
   input: AgentConfigWriteInput,
 ): Promise<AgentConfigWriteResult> {
+  if (input && typeof input === "object" && ("dailySweepTime" in input || "dailySweepTimes" in input)) {
+    return { ok: false, field: "dailySweepTime", message: "已移除定时巡检，请手动触发巡检。" };
+  }
   const repository = getWorkflowRepository();
   const updated: string[] = [];
 
@@ -184,18 +181,6 @@ export async function writeAgentConfig(
   if (input.preferredLanguage !== undefined) {
     await setAccount(PREFERRED_LANGUAGE_SETTING_KEY, input.preferredLanguage.trim());
     updated.push("preferredLanguage");
-  }
-
-  if (input.dailySweepTime !== undefined) {
-    if (!/^\d{2}:\d{2}$/.test(input.dailySweepTime)) {
-      return { ok: false, field: "dailySweepTime", message: "时间格式应为 HH:MM" };
-    }
-    const [hours, minutes] = input.dailySweepTime.split(":").map(Number);
-    if (hours! > 23 || minutes! > 59) {
-      return { ok: false, field: "dailySweepTime", message: "时间超出范围" };
-    }
-    await repository.setSetting(DAILY_SWEEP_TIME_SETTING_KEY, input.dailySweepTime);
-    updated.push("dailySweepTime");
   }
 
   if (input.llm) {

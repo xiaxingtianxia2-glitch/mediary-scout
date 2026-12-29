@@ -19,17 +19,15 @@ export interface DrainDeps {
   /** Claim+run the next queued workflow; "idle" means nothing claimable. The drain
    *  passes its drive filter and learns the claimed run's drive through `claim`. */
   runNext: (claim?: QueueClaimOptions) => Promise<{ status: string }>;
-  /** The daily 巡检 — self-gated to run at most once per day after the set time. */
-  runScheduled: () => Promise<unknown>;
   /** Safety cap on runs per tick so a never-idle queue can't spin forever. */
   maxDrains?: number;
   /** Whether any drive is connected. When provided and false (a fresh instance
-   *  with no 网盘 yet), the tick skips drain + sweep QUIETLY instead of building a
+   *  with no 网盘 yet), the tick skips drain QUIETLY instead of building a
    *  drive client that throws "PAN115_COOKIE is required" every poll. Optional so
    *  existing callers/tests behave unchanged (absent ⇒ assume configured). */
   isDriveConfigured?: (() => Promise<boolean>) | undefined;
   /** The daily auto-update check — self-gated, reads a few settings and returns. Runs
-   *  after the sweep, and also when no drive is connected: it touches no drive. */
+   *  after the drain, and also when no drive is connected: it touches no drive. */
   autoUpdate?: (() => Promise<void>) | undefined;
   /** Progressive Virtual Emby TMDB enrichment cache warmer — self-throttled, non-blocking. */
   warmEnrichment?: (() => Promise<void>) | undefined;
@@ -67,30 +65,20 @@ async function runWarmEnrichment(deps: DrainDeps): Promise<void> {
 /**
  * One drain tick: claim+run queued workflows (several at once on different drives,
  * see drainQueue) until nothing is going and nothing more can start (or the safety
- * cap is hit), then attempt the self-gated daily sweep and the auto-update check.
- * Returns how many queued runs were started. The sweep is always attempted,
- * even if draining threw, so a transient queue failure never starves 巡检; a failing
- * sweep never starves the auto-update check either.
+ * cap is hit), then check for software updates.
  */
 export async function drainQueueOnce(deps: DrainDeps): Promise<number> {
   // Fresh instance, no 网盘 connected yet → nothing the worker can do. Skip QUIETLY
-  // (don't call runNext/runScheduled, which would build a drive client and throw
+  // (don't call runNext, which would build a drive client and throw
   // every poll). Resumes automatically once the user connects a drive.
   if (deps.isDriveConfigured && !(await deps.isDriveConfigured())) {
     await checkAutoUpdate(deps);
     return 0;
   }
   const drained = await drainQueue(deps);
-  try {
-    await deps.runScheduled();
-  } catch (error) {
-    console.error(
-      `[background-worker] daily sweep failed: ${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
   await checkAutoUpdate(deps);
   // Fire-and-forget: TMDB enrichment warming is self-throttled and guarded against overlap,
-  // and must never delay queued acquisitions or daily patrols if TMDB is slow.
+  // and must never delay queued acquisitions if TMDB is slow.
   void runWarmEnrichment(deps);
   return drained;
 }
@@ -197,8 +185,6 @@ let started = false;
 export interface WorkerRuntime {
   /** Claim+run the next queued workflow; "idle" = nothing claimable (see DrainDeps). */
   runNext: (claim?: QueueClaimOptions) => Promise<{ status: string }>;
-  /** Self-gated daily 巡检. */
-  runScheduled: () => Promise<unknown>;
   /** Requeue orphaned "running" runs left by a dead worker; returns the count. */
   recover: () => Promise<number>;
   /** Whether any drive is connected (gates the tick — see DrainDeps). Optional so
@@ -212,16 +198,9 @@ export interface WorkerRuntime {
   concurrency?: () => Promise<number>;
 }
 
-/**
- * The runtime the worker drives in production. Exported so a test can assert the
- * daily-sweep wiring. 调度闸全在 runScheduledType3 内核（per-slot 认领 + 合并补跑）
- * ——桌面与容器同一语义，无任何 env 特例（曾经的 MEDIA_TRACK_PATROL_IGNORE_TIME_GATE
- * 是桌面零点巡检 bug 的源头，已退役）。
- */
 export async function defaultRuntime(): Promise<WorkerRuntime> {
   const {
     runNextQueuedWorkflow,
-    runScheduledType3,
     runAutoUpdateIfDue,
     runTmdbEnrichmentWarmIfDue,
     recoverOrphanedRuns,
@@ -231,7 +210,6 @@ export async function defaultRuntime(): Promise<WorkerRuntime> {
   return {
     runNext: (claim) => runNextQueuedWorkflow(claim),
     concurrency: () => getWorkerConcurrency(),
-    runScheduled: () => runScheduledType3(),
     autoUpdate: () => runAutoUpdateIfDue(),
     warmEnrichment: () => runTmdbEnrichmentWarmIfDue(),
     recover: () => recoverOrphanedRuns(),
@@ -248,9 +226,9 @@ export function __resetBackgroundWorkerForTests(): void {
  * Start the in-process worker loop. Idempotent (a no-op if already started, so
  * Next's instrumentation calling it more than once is safe). On start it first
  * recovers orphaned "running" runs (crash recovery), THEN polls: each tick
- * drains the queue and runs the self-gated daily sweep. Ticks never overlap: a
+ * drains the queue. Ticks never overlap: a
  * tick's drain keeps runs on different drives going side by side (see drainQueue),
- * the sweep waits until they have all finished, and the next tick picks up whatever
+ * and the next tick picks up whatever
  * is left. This is what makes a browser "获取" click actually run end-to-end with no
  * external trigger.
  */
@@ -280,7 +258,6 @@ export function startBackgroundWorker(options?: { pollMs?: number; runtime?: Wor
         const runtime = await loadRuntime();
         const drained = await drainQueueOnce({
           runNext: runtime.runNext,
-          runScheduled: runtime.runScheduled,
           isDriveConfigured: runtime.isDriveConfigured,
           autoUpdate: runtime.autoUpdate,
           warmEnrichment: runtime.warmEnrichment,

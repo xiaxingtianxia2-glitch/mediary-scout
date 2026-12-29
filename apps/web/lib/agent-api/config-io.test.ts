@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maskSecret, isMaskedPlaceholder } from "./config-io";
+import { writeAgentConfig, maskSecret, isMaskedPlaceholder } from "./config-io";
 
 describe("maskSecret", () => {
   it("masks a long secret keeping the last 4 chars", () => {
@@ -29,4 +29,9 @@ describe("isMaskedPlaceholder", () => {
     expect(isMaskedPlaceholder("sk-realkey123456")).toBe(false);
     expect(isMaskedPlaceholder("https://api.example.com")).toBe(false);
   });
+});
+
+it.each(["dailySweepTime", "dailySweepTimes"])("rejects retired %s before applying any settings", async (field) => {
+  const result = await writeAgentConfig("test", { preferredLanguage: "en", [field]: "08:00" });
+  expect(result).toMatchObject({ ok: false, field: "dailySweepTime" });
 });

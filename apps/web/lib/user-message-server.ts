@@ -356,8 +356,6 @@ export async function pendingRowsFitWork(input: {
 export interface TitleMessages {
   thread: MessageThreadView;
   run: MessageRunView;
-  /** The daily patrol times (Beijing "HH:MM"), for 「等巡检 · 明早 06:00」. */
-  sweepTimes: string[];
 }
 
 /**
@@ -372,20 +370,17 @@ export async function readTitleMessages(input: {
   scope: () => Promise<WorkflowScope>;
   tmdbId: number;
   mediaType: "movie" | "tv";
-  /** The patrol times setting (getDailySweepTimes). */
-  sweepTimes: () => Promise<string[]>;
   log?: (line: string) => void;
 }): Promise<TitleMessages | null> {
   try {
     const scope = await input.scope();
     const works = await resolveMessageWorks({ repo: input.repo, scope, tmdbId: input.tmdbId, mediaType: input.mediaType });
     if (works.length === 0) return null;
-    const [thread, runs, sweepTimes] = await Promise.all([
+    const [thread, runs] = await Promise.all([
       loadMessageThread(input.repo, works),
       input.repo.listActiveWorkflowRuns(scope),
-      input.sweepTimes(),
     ]);
-    return { thread, run: messageRunView(runs, works), sweepTimes };
+    return { thread, run: messageRunView(runs, works) };
   } catch (error) {
     (input.log ?? console.error)(
       `[user-message] tmdb ${input.mediaType} ${input.tmdbId}: messages read failed, page shown without the 待换 badge/cells and the message card: ${shortError(error)}`,
@@ -398,14 +393,4 @@ export async function readTitleMessages(input: {
 function shortError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   return message.length > 160 ? `${message.slice(0, 160)}…` : message;
-}
-
-/** When a message left now gets read: the next patrol time (Beijing "HH:MM") today,
- *  else tomorrow's first — 「明早」 when that is before noon. */
-export function nextPatrolLabel(times: string[], hhmm: string): string {
-  const sorted = [...times].sort();
-  const today = sorted.find((t) => t > hhmm);
-  if (today) return `今天 ${today}`;
-  const first = sorted[0] ?? "06:00";
-  return first < "12:00" ? `明早 ${first}` : `明天 ${first}`;
 }

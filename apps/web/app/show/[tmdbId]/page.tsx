@@ -39,13 +39,11 @@ import {
   type TitleHubView,
 } from "../../../lib/title-hub";
 import { seasonBadgeState } from "../../../lib/title-aggregate";
-import { nextPatrolLabel, readTitleMessages } from "../../../lib/user-message-server";
+import { readTitleMessages } from "../../../lib/user-message-server";
 import { showsMessageCard } from "../../../lib/user-message-state";
 import {
-  beijingDateTime,
   getActiveWorkspaceScope,
   getCurrentAccountId,
-  getDailySweepTimes,
   getWorkflowRepository,
   isRemoteRequest,
   resolveGlobalWorkspace,
@@ -711,7 +709,6 @@ const loadTitleMessages = cache((tmdbId: number, mediaType: "movie" | "tv", stor
     scope: () => getActiveWorkspaceScope(storageId),
     tmdbId,
     mediaType,
-    sweepTimes: () => getDailySweepTimes(repo),
   });
 });
 
@@ -751,7 +748,7 @@ async function TitleMessageSection({
   if (isDemoMode()) return null;
   const messages = await loadTitleMessages(tmdbId, mediaType, storageId);
   if (!messages) return null;
-  const { thread, run, sweepTimes } = messages;
+  const { thread, run } = messages;
   if (!showsMessageCard({ tracked: true, hasFile, messageCount: thread.messages.length, pendingCount: thread.pendingReplacements.length })) {
     return null;
   }
@@ -761,7 +758,7 @@ async function TitleMessageSection({
         work={{ tmdbId, mediaType, storageId }}
         view={thread}
         run={run}
-        nextPatrol={nextPatrolLabel(sweepTimes, beijingDateTime().hhmm)}
+        nextPatrol="手动触发"
         episodes={episodes}
         now={new Date().toISOString()}
       />

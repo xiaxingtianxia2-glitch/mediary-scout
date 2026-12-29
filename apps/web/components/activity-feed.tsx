@@ -285,7 +285,7 @@ function RetryButton({ runId, title }: { runId: string; title: string }) {
         // can never be retried this way; the user should re-trigger a patrol.
         window.alert(
           result.reason === "kind_not_retriable"
-            ? `「${title}」是巡检任务，不能单独重试。请在设置里触发一次巡检，或等待下一次自动巡检。`
+            ? `「${title}」是巡检任务，不能单独重试。请在设置里触发一次巡检。`
             : `「${title}」无法重试（可能已在处理）。`,
         );
       }

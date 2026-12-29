@@ -1,3 +1,9 @@
+## 本分支的改动
+
+- 海搜使用 [开放 API v1](https://haisou.cc/developers#api-docs)。在设置中填写新版密钥或设置 `HAISOU_API_KEY`。旧版 iDataRiver 密钥不能沿用。保存时会搜索一次「纪录片」验证密钥，成功通常扣 1 个 API 点。界面「已配置」仅表示密钥存在。
+- 仅手动巡检。旧时间设置不再生效，启动时不补跑。可用设置中的「立即巡检」、`POST /api/agent/patrol` 或显式 `POST /api/workflows/run-type3?force=1`。外部计划任务若显式指定 force=1，仍会触发巡检。
+- 以下官方发行包和镜像不含本分支改动。使用本分支源码在 Node.js 22.13+ 下运行 `npm ci` 和 `npm run build:web` 构建。
+
 <p align="center">
   <img src="docs/images/hero.svg" alt="巡影 · Mediary Scout" width="600">
 </p>
@@ -53,7 +59,7 @@ docker compose up -d
 | | 桌面版 | Docker |
 |---|---|---|
 | 适合 | 自己用，Mac / Windows | NAS、服务器，常开 |
-| 定时巡检补缺 | 应用开着时才跑 | 24 小时 |
+| 手动巡检补缺 | 点击立即巡检 | 点击立即巡检 |
 | 多用户 | 不支持 | 支持 |
 | 手机、出门访问 | 仅本机 | Tailscale / Cloudflare Tunnel |
 

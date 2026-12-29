@@ -106,7 +106,6 @@ describe("worker drain → real queued movie runs on two drives", () => {
 
     const drain = drainQueueOnce({
       runNext,
-      runScheduled: async () => undefined,
       concurrency: async () => 5,
       pollMs: 2,
       sleep: poll,
@@ -152,7 +151,6 @@ describe("worker drain → real queued movie runs on two drives", () => {
 
     const drain = drainQueueOnce({
       runNext,
-      runScheduled: async () => undefined,
       concurrency: async () => 1,
       pollMs: 2,
       sleep: poll,

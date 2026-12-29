@@ -82,7 +82,6 @@ export interface UserMessageThreadProps {
   work: Work;
   view: MessageThreadView;
   run: MessageRunView;
-  /** 「明早 06:00」: when the next patrol reads a message left now. */
   nextPatrol: string;
   /** Episode codes in the library (TV): the picker's cells. [] for a film. */
   episodes: string[];

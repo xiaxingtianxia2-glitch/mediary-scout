@@ -16,6 +16,7 @@ function settingsWith(entries: Record<string, string>) {
 
 describe("getWorkerResourceProvider — haisou mounting", () => {
   beforeEach(() => {
+    vi.stubEnv("HAISOU_API_KEY", "");
     process.env.MEDIA_TRACK_WORKFLOW_ADAPTER = "pansou";
     // Keep the test offline: the providers must not reach the network here.
     vi.stubGlobal(
@@ -28,12 +29,21 @@ describe("getWorkerResourceProvider — haisou mounting", () => {
     if (ORIGINAL_ADAPTER === undefined) delete process.env.MEDIA_TRACK_WORKFLOW_ADAPTER;
     else process.env.MEDIA_TRACK_WORKFLOW_ADAPTER = ORIGINAL_ADAPTER;
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     vi.resetModules();
+  });
+
+  it("ignores retired credentials and falls back to the Open API environment key", async () => {
+    const { getHaisouApiKey } = await import("./workflow-runtime");
+    const old = settingsWith({ haisou_api_key: "idr_old" });
+    expect(await getHaisouApiKey(old)).toBeUndefined();
+    vi.stubEnv("HAISOU_API_KEY", "new_token");
+    expect(await getHaisouApiKey(old)).toBe("new_token");
   });
 
   it("mounts haisou when an api key is configured", async () => {
     const { getWorkerResourceProvider } = await import("./workflow-runtime");
-    const provider = await getWorkerResourceProvider(settingsWith({ haisou_api_key: "idr_test" }));
+    const provider = await getWorkerResourceProvider(settingsWith({ haisou_api_key: "test_token" }));
     // A Composite means "more than one source" — PanSou alone is returned bare.
     expect(provider.constructor.name).toBe("CompositeResourceProvider");
     const names = (provider as unknown as { providers: Array<{ name: string }> }).providers.map((p) => p.name);
@@ -63,7 +73,7 @@ describe("getWorkerResourceProvider — haisou mounting", () => {
 
   it("scopes haisou to the connected drive's brands (a quark drive must not receive 115 links)", async () => {
     const { getWorkerResourceProvider } = await import("./workflow-runtime");
-    const provider = await getWorkerResourceProvider(settingsWith({ haisou_api_key: "idr_test" }), "quark");
+    const provider = await getWorkerResourceProvider(settingsWith({ haisou_api_key: "test_token" }), "quark");
     const entries = (provider as unknown as { providers: Array<{ name: string; provider: unknown }> }).providers;
     const haisou = entries.find((e) => e.name === "haisou");
     expect(haisou).toBeDefined();

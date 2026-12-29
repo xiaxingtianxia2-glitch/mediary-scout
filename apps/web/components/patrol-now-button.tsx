@@ -6,7 +6,7 @@ import { LoaderCircle, Radar } from "lucide-react";
 import { runPatrolNowAction } from "../app/actions";
 import { runAction } from "../lib/run-action";
 
-/** 手动触发一次全量巡检（force：不占用定时计划）。 */
+/** 手动触发一次全量巡检。 */
 export function PatrolNowButton() {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
@@ -38,7 +38,7 @@ export function PatrolNowButton() {
         {isPending ? <LoaderCircle size={14} className="spin" aria-hidden /> : <Radar size={14} aria-hidden />}
         {isPending ? "巡检中…" : "立即巡检"}
       </button>
-      <span className="push-help">手动巡检不占用定时计划</span>
+      <span className="push-help">仅在手动触发时巡检，不会每日自动运行</span>
       {note ? <span className="push-help">{note}</span> : null}
     </span>
   );

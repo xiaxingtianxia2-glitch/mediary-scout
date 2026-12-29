@@ -1596,20 +1596,15 @@ export async function getProwlarrConfig(
 
 export const HAISOU_API_KEY_SETTING_KEY = "haisou_api_key";
 
-/** 海搜 (haisou) 的官方 API key —— idatariver 项目 b9d1，站方页脚「开放接口」
- *  指向的就是它。每日前 100 次免费，之后阶梯计费，所以它只做补充源。
- *
- *  为什么不走 haisou.cc 自己的 /api/v2：那条路要用户的登录 cookie
- *  (`hs_web_session`)，匿名配额耗尽后连续 429，而且站方页面明写不要用脚本
- *  调用。官方 API 只要一个 apikey，是站方给出的程序化入口。 */
 export async function getHaisouApiKey(
   repository: { getSetting(key: string): Promise<string | null> },
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<string | undefined> {
   const dbValue = (await repository.getSetting(HAISOU_API_KEY_SETTING_KEY))?.trim();
-  if (dbValue) return dbValue;
+  // Never send a stored iDataRiver credential to a different provider.
+  if (dbValue && !dbValue.startsWith("idr_")) return dbValue;
   const envValue = env["HAISOU_API_KEY"]?.trim();
-  return envValue ? envValue : undefined;
+  return envValue && !envValue.startsWith("idr_") ? envValue : undefined;
 }
 
 export const JEV_API_KEY_SETTING_KEY = "jev_api_key";
@@ -1734,26 +1729,6 @@ export async function resolveJevJudge(
   return createJevJudge({ apiKey: cfg.apiKey, baseUrl: cfg.baseUrl });
 }
 
-export const DAILY_SWEEP_TIME_SETTING_KEY = "daily_sweep_time";
-/** Default daily 巡检 time (Beijing) when the user hasn't configured one. */
-export const DEFAULT_DAILY_SWEEP_TIME = "06:00";
-
-/** The configured daily-sweep time as "HH:MM" (Beijing), or the 06:00 default
- *  when unset/malformed. Legacy single-value key — kept as the migration
- *  fallback for getDailySweepTimes. */
-export async function getDailySweepTime(
-  repository: { getSetting(key: string): Promise<string | null> },
-): Promise<string> {
-  const value = (await repository.getSetting(DAILY_SWEEP_TIME_SETTING_KEY))?.trim();
-  // 范围校验（不只是格式）：99:99 之类脏值当默认处理，否则 slot 永远到不了点。
-  return value && HHMM_RE.test(value) ? value : DEFAULT_DAILY_SWEEP_TIME;
-}
-
-export const DAILY_SWEEP_TIMES_SETTING_KEY = "daily_sweep_times";
-export const MAX_DAILY_SWEEP_TIMES = 6;
-
-const HHMM_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
-
 export const PATROL_CONCURRENCY_SETTING_KEY = "patrol_max_concurrent_runs";
 export const DEFAULT_PATROL_CONCURRENCY = 1;
 export const MAX_PATROL_CONCURRENCY = 5;
@@ -1769,30 +1744,6 @@ export async function getPatrolConcurrency(
 /** The in-process worker's limit on queued runs going at once (same setting as the patrol). */
 export async function getWorkerConcurrency(): Promise<number> {
   return getPatrolConcurrency(getWorkflowRepository());
-}
-
-/**
- * 巡检时间点列表（北京 "HH:MM"，升序去重，1~6 个）。读取顺序：
- * daily_sweep_times(JSON 数组) → legacy daily_sweep_time 单值 → 默认 ["06:00"]。
- */
-export async function getDailySweepTimes(
-  repository: { getSetting(key: string): Promise<string | null> },
-): Promise<string[]> {
-  const raw = (await repository.getSetting(DAILY_SWEEP_TIMES_SETTING_KEY))?.trim();
-  if (raw) {
-    try {
-      const parsed: unknown = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        const valid = [...new Set(parsed.filter((t): t is string => typeof t === "string" && HHMM_RE.test(t)))]
-          .sort()
-          .slice(0, MAX_DAILY_SWEEP_TIMES);
-        if (valid.length > 0) return valid;
-      }
-    } catch {
-      // 烂 JSON 走回退
-    }
-  }
-  return [await getDailySweepTime(repository)];
 }
 
 function parseMovieCandidateId(candidateId: string): number | null {
@@ -1837,7 +1788,7 @@ export type CandidateReserveRequestResult =
 
 /**
  * 预定 an unreleased film: track it (carrying its release date) WITHOUT running
- * the agent. The daily patrol's air-time gate acquires it once it releases.
+ * the agent. The manual patrol's air-time gate acquires it once it releases.
  * Movies only (TV/anime have no reserve concept).
  */
 export async function reserveCandidate(
@@ -1950,7 +1901,7 @@ async function pushNotificationsSince(
           id: `digest_${accountId}_${sinceIso}`,
           workflowRunId: scheduled[0]!.workflowRunId,
           kind: "daily_digest",
-          title: "每日巡检",
+          title: "手动巡检",
           body: formatDailyDigestPushText(scheduled, { sourceLabelById: sourceLabels }),
           createdAt: new Date().toISOString(),
           trigger: "scheduled",
@@ -2070,43 +2021,7 @@ export async function queueCandidateSeries(
   };
 }
 
-/** Legacy 单日一次闸的 key——仅供升级迁移读，不再写入。 */
-export const LAST_SWEEP_DATE_SETTING_KEY = "last_sweep_date";
-export const LAST_SWEEP_CLAIMS_SETTING_KEY = "last_sweep_claims";
 export const LAST_SWEEP_COMPLETED_AT_SETTING_KEY = "last_sweep_completed_at";
-
-interface SweepClaims {
-  date: string;
-  slots: string[];
-}
-
-/** 今天已认领的时间点。升级迁移：只有 legacy last_sweep_date=今天时，视「已到点
- *  的 slot 全部已认领」，避免升级当日按新语义重扫一遍。 */
-async function readSweepClaims(
-  repository: { getSetting(key: string): Promise<string | null> },
-  today: string,
-): Promise<string[]> {
-  const raw = (await repository.getSetting(LAST_SWEEP_CLAIMS_SETTING_KEY))?.trim();
-  if (raw) {
-    try {
-      const parsed = JSON.parse(raw) as Partial<SweepClaims>;
-      if (parsed.date === today && Array.isArray(parsed.slots)) {
-        // 读时归一（过滤非法/去重/排序）：手改坏值不进内存、也不会在回滚时被写回。
-        return [...new Set(parsed.slots.filter((slot): slot is string => typeof slot === "string" && HHMM_RE.test(slot)))].sort();
-      }
-    } catch {
-      // 烂 JSON 当无认领
-    }
-    return [];
-  }
-  const legacyDate = (await repository.getSetting(LAST_SWEEP_DATE_SETTING_KEY))?.trim();
-  if (legacyDate === today) {
-    const times = await getDailySweepTimes(repository);
-    const { hhmm } = beijingDateTime();
-    return times.filter((slot) => hhmm >= slot);
-  }
-  return [];
-}
 
 /** Beijing wall-clock "date" (YYYY-MM-DD) and "HH:MM" right now. */
 export function beijingDateTime(): { date: string; hhmm: string } {
@@ -2285,61 +2200,24 @@ export async function runTmdbEnrichmentWarmIfDue(): Promise<void> {
   }
 }
 
-/**
- * 每日巡检（per-slot 认领 + 合并补跑）。任何触发源（worker tick / cron / 手动）都
- * 打这里：每次找出「已到点且今天未认领」的时间点，一次性全部认领并只跑一次 sweep
- * ——常开机器各 slot 准点触发；迟启动（桌面）自动补跑一次；错过整天不重放。桌面与
- * 容器同一语义（原 ignoreTimeGate 特例已退役）。`force` 跑完整 sweep 但不认领任何
- * slot（run-now 不得吞掉计划任务）。
- */
 type ScheduledType3Result = {
   outcomes: Awaited<ReturnType<typeof runScheduledType3Monitoring>>;
-  skipped?: "already_swept_today" | "before_scheduled_time" | "update_in_progress";
-  scheduledFor?: string;
+  skipped?: "manual_only" | "update_in_progress";
 };
 
 export async function runScheduledType3(options?: { force?: boolean }): Promise<ScheduledType3Result> {
-  // Checked before any slot is claimed, so a scheduled patrol skipped here still runs
-  // on the new version once the update is done.
+  if (!options?.force) return { skipped: "manual_only", outcomes: [] };
   if (isUpdateHoldActive(Date.now())) {
     return { skipped: "update_in_progress", outcomes: [] };
   }
   // In flight for the updater's busy check: reservations and staging cleanup must not
   // be cut by a swap. The manual 立即巡检 and cron routes come through here too.
-  return whileInFlight(() => runScheduledType3Now(options));
+  return whileInFlight(() => runManualPatrol());
 }
 
-async function runScheduledType3Now(options?: { force?: boolean }): Promise<ScheduledType3Result> {
+async function runManualPatrol(): Promise<ScheduledType3Result> {
   const repository = getWorkflowRepository();
-  let claimedNow: string[] = [];
-  let priorClaims: string[] = [];
-  let claimDate = "";
-  if (!options?.force) {
-    const times = await getDailySweepTimes(repository);
-    const { date, hhmm } = beijingDateTime();
-    priorClaims = await readSweepClaims(repository, date);
-    const due = times.filter((slot) => hhmm >= slot && !priorClaims.includes(slot));
-    if (due.length === 0) {
-      // 还有未到点的 slot → 今天还会再跑，如实报 before_scheduled_time + 下一个
-      // 时间点；只有过了最后一个 slot 且全部认领过才是 already_swept_today。
-      const next = times.find((slot) => slot > hhmm);
-      if (next) {
-        return { skipped: "before_scheduled_time", scheduledFor: next, outcomes: [] };
-      }
-      return { skipped: "already_swept_today", outcomes: [] };
-    }
-    // 先认领后跑（含本次到期的全部 slot）。认领是普通 setSetting（非原子 CAS），
-    // 极端并发双触发理论上可能都读到旧认领而各跑一次——进程内 worker 是单例串行
-    // tick，外部 ping 撞车时下游 per-season reserveWorkflowRun 保证幂等（重复
-    // sweep 的 run 全部 skipped_active），故不为此引入跨引擎原子机制。整体失败在
-    // catch 里回滚到 priorClaims，下一个 tick 重试今天而不是等到明天。
-    claimDate = date;
-    claimedNow = due;
-    await repository.setSetting(
-      LAST_SWEEP_CLAIMS_SETTING_KEY,
-      JSON.stringify({ date, slots: [...new Set([...priorClaims, ...due])].sort() }),
-    );
-  }
+
   const startedAt = new Date().toISOString();
   // Opportunistic history GC: drop finished runs (and children) older than 30d so
   // the claim/activity paths stay lean. Best-effort — never blocks the sweep.
@@ -2354,89 +2232,58 @@ async function runScheduledType3Now(options?: { force?: boolean }): Promise<Sche
       `[patrol] pruneFinishedWorkflowRuns failed: ${error instanceof Error ? error.message : String(error)}`,
     );
   }
-  let result: Awaited<ReturnType<typeof runScheduledType3Monitoring>>;
-  // Set when an update hold stopped a show from being reserved mid-sweep: the sweep is
-  // then not complete, and its slots must stay open for the new version.
   let heldBack = false;
-  try {
-    await hydratePan115CookieFromDb();
-    const sync = tmdbSeasonMetadataSync();
-    const accountId = await getCurrentAccountId();
-    const { model, llmConfig, preferredLanguage, qualityPreference, selectionPreference } = await getAgentModel(getAccountScopedSettings(accountId));
-    const parents = await getWorkerStorageParents(accountId);
-    result = await runScheduledType3Monitoring({
-      repository,
-      resourceProvider: await getWorkerResourceProvider(),
-      storage: await getWorkerStorageExecutor(accountId),
-      model,
-      llmConfig,
-      ...(preferredLanguage === undefined ? {} : { preferredLanguage }),
-      ...(qualityPreference === undefined ? {} : { qualityPreference }),
-      ...(selectionPreference === undefined ? {} : { selectionPreference }),
-      storageParentDirectoryId: parents.tv,
-      animeStorageParentDirectoryId: parents.anime,
-      moviesParentDirectoryId: parents.movies,
-      staleActiveRunTimeoutMs: 30 * 60 * 1000,
-      maxConcurrentRuns: await getPatrolConcurrency(repository),
-      resolveDriveId: defaultDriveIdOf,
-      resolveAccountContext: buildAccountContextResolver(),
-      onAuthErrorFreeze: (id, reason) => freezeConnectedStorage(id, reason),
-      mayStartRun: () => {
-        const allowed = mayStartRun();
-        if (!allowed) heldBack = true;
-        return allowed;
-      },
-      ...(sync ? { syncSeasonMetadata: sync } : {}),
-    });
-    // Release this call's slots (as on a failure) and do not stamp a completed sweep,
-    // so the new version patrols the rest today. Seasons that did run are only re-checked.
-    const stopForUpdate = async () => {
-      if (claimedNow.length > 0) {
-        await repository.setSetting(
-          LAST_SWEEP_CLAIMS_SETTING_KEY,
-          JSON.stringify({ date: claimDate, slots: priorClaims }),
-        );
-      }
-      await pushNotificationsSince(repository, startedAt, { sweep: true });
-      return { skipped: "update_in_progress" as const, outcomes: result };
-    };
-    if (heldBack) return await stopForUpdate();
-    try {
-      const janitor = await sweepOrphanStagingDirs({
-        repository,
-        drives: await stagingJanitorDrives(),
-        now: new Date().toISOString(),
-        mayStartRun,
-      });
-      if (janitor.held) heldBack = true;
-    } catch (error) {
-      console.error(
-        `[patrol] staging janitor failed: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    // The janitor stopped for an update, or the hold started after both had passed their
-    // checks: either way the new version should run today's sweep, so do not mark it done.
-    if (heldBack || !mayStartRun()) return await stopForUpdate();
-    await repository.setSetting(LAST_SWEEP_COMPLETED_AT_SETTING_KEY, new Date().toISOString());
+  await hydratePan115CookieFromDb();
+  const sync = tmdbSeasonMetadataSync();
+  const accountId = await getCurrentAccountId();
+  const { model, llmConfig, preferredLanguage, qualityPreference, selectionPreference } = await getAgentModel(getAccountScopedSettings(accountId));
+  const parents = await getWorkerStorageParents(accountId);
+  const result = await runScheduledType3Monitoring({
+    repository,
+    resourceProvider: await getWorkerResourceProvider(),
+    storage: await getWorkerStorageExecutor(accountId),
+    model,
+    llmConfig,
+    ...(preferredLanguage === undefined ? {} : { preferredLanguage }),
+    ...(qualityPreference === undefined ? {} : { qualityPreference }),
+    ...(selectionPreference === undefined ? {} : { selectionPreference }),
+    storageParentDirectoryId: parents.tv,
+    animeStorageParentDirectoryId: parents.anime,
+    moviesParentDirectoryId: parents.movies,
+    staleActiveRunTimeoutMs: 30 * 60 * 1000,
+    maxConcurrentRuns: await getPatrolConcurrency(repository),
+    resolveDriveId: defaultDriveIdOf,
+    resolveAccountContext: buildAccountContextResolver(),
+    onAuthErrorFreeze: (id, reason) => freezeConnectedStorage(id, reason),
+    mayStartRun: () => {
+      const allowed = mayStartRun();
+      if (!allowed) heldBack = true;
+      return allowed;
+    },
+    ...(sync ? { syncSeasonMetadata: sync } : {}),
+  });
+  const stopForUpdate = async () => {
     await pushNotificationsSince(repository, startedAt, { sweep: true });
-    return { outcomes: result };
+    return { skipped: "update_in_progress" as const, outcomes: result };
+  };
+  if (heldBack) return await stopForUpdate();
+  try {
+    const janitor = await sweepOrphanStagingDirs({
+      repository,
+      drives: await stagingJanitorDrives(),
+      now: new Date().toISOString(),
+      mayStartRun,
+    });
+    if (janitor.held) heldBack = true;
   } catch (error) {
-    // The sweep failed before completing — release THIS call's claims (keep the
-    // prior ones) so the next ping retries today's due slots instead of skipping
-    // until tomorrow. Per-season failures are swallowed inside the monitor, so
-    // this only fires on infra-level errors.
-    if (claimedNow.length > 0) {
-      try {
-        await repository.setSetting(
-          LAST_SWEEP_CLAIMS_SETTING_KEY,
-          JSON.stringify({ date: claimDate, slots: priorClaims }),
-        );
-      } catch {
-        // best-effort release; nothing else to do
-      }
-    }
-    throw error;
+    console.error(
+      `[patrol] staging janitor failed: ${error instanceof Error ? error.message : String(error)}`,
+    );
   }
+  if (heldBack || !mayStartRun()) return await stopForUpdate();
+  await repository.setSetting(LAST_SWEEP_COMPLETED_AT_SETTING_KEY, new Date().toISOString());
+  await pushNotificationsSince(repository, startedAt, { sweep: true });
+  return { outcomes: result };
 }
 
 /**
@@ -2647,9 +2494,6 @@ export async function getWorkerResourceProvider(
         });
       }
     }
-    // 海搜：站方官方 API（idatariver b9d1），配了 key 才启用。它排在 PanSou 之后
-    // 只是数组顺序，没有优先级含义 —— Composite 是并集去重。每日前 100 次免费，
-    // 按实际巡检量（一天一个时间点、活跃季个位数）绰绰有余。
     const haisouApiKey = await getHaisouApiKey(settings);
     if (haisouApiKey) {
       providers.push({

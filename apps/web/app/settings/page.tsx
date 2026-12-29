@@ -33,7 +33,6 @@ import {
 } from "../../lib/agent-memory-server";
 import { assrtPills, haisouPills, isEnvBackedValue, jevPills, llmPills, pansouPills, prowlarrPills, tmdbPills } from "../../lib/service-status";
 import { PanSouConfigForm } from "../../components/pansou-config-form";
-import { DailySweepForm } from "../../components/daily-sweep-form";
 import { PatrolConcurrencyForm } from "../../components/patrol-concurrency-form";
 import { PatrolNowButton } from "../../components/patrol-now-button";
 import { SettingsTabs } from "../../components/settings-tabs";
@@ -56,12 +55,9 @@ import {
   isMultiUserEnabled,
   isRemoteRequest,
   listManagedAccounts,
-  getDailySweepTimes,
   getPatrolConcurrency,
-  MAX_DAILY_SWEEP_TIMES,
   MAX_PATROL_CONCURRENCY,
   LAST_SWEEP_COMPLETED_AT_SETTING_KEY,
-  beijingDateTime,
   getPan115ConnectionStatus,
   getWorkflowRepository,
   PREFERRED_LANGUAGE_SETTING_KEY,
@@ -182,7 +178,7 @@ export default function SettingsPage({
                     <VirtualEmbySection />
                   </Suspense>
                   <Suspense fallback={<div className="skeleton skeleton-heading" />}>
-                    <DailySweepSection />
+                    <ManualPatrolSection />
                   </Suspense>
                   <Suspense fallback={<div className="skeleton skeleton-heading" />}>
                     <MediaServerRefreshSection />
@@ -558,7 +554,8 @@ async function ResourceProviderSection() {
   const pansouHealth = (await repository.getSetting(PANSOU_HEALTH_SETTING_KEY)) ?? "";
   const prowlarrBaseURL = (await repository.getSetting(PROWLARR_BASE_URL_SETTING_KEY)) ?? "";
   const prowlarrApiKeySet = Boolean((await repository.getSetting(PROWLARR_API_KEY_SETTING_KEY))?.trim());
-  const haisouApiKeySet = Boolean((await repository.getSetting(HAISOU_API_KEY_SETTING_KEY))?.trim());
+  const storedHaisou = (await repository.getSetting(HAISOU_API_KEY_SETTING_KEY))?.trim();
+  const haisouApiKeySet = Boolean(storedHaisou && !storedHaisou.startsWith("idr_"));
   // The form shows DB state; the pill follows what the worker mounts (DB → env).
   const haisouFromEnv = !haisouApiKeySet && Boolean((await getHaisouApiKey(repository))?.trim());
   // The form shows the DB values; the pill follows what the worker mounts
@@ -631,21 +628,12 @@ async function ResourceProviderSection() {
       <ServiceBlock
         name="海搜 (haisou)"
         pills={haisouPills({ apiKeySet: haisouApiKeySet || haisouFromEnv, fromEnv: haisouFromEnv })}
-        summary="补充源：自有索引（夸克 2.48 亿文件，光鸭/天翼也有量）。走站方官方 API，每天前 100 次免费。"
+        summary="海搜开放 API v1。保存密钥时会执行一次搜索，成功通常扣 1 点。"
         details={
           <>
             <p>
-              海搜是独立索引的网盘搜索库，和 PanSou 的数据源不重合。这个接入走它挂在 idatariver 上的<b>官方 API</b>（海搜页面底部的「开放接口」就指向那里），不是去爬它的网站——所以只需要一个 API Key，不需要登录账号或粘贴 cookie。
-            </p>
-            <p>
-              <b>每天前 100 次免费</b>，之后阶梯计费（约 $0.0001/次）。按常规用量（每天巡检一两个时间点）够用；如果你把巡检时间点加得很密、或同时追很多部，可能会碰到额度上限。额度用完后这个源会返回「没结果」而不是报错，所以别把它当成 PanSou 的唯一来源。
-            </p>
-            <p>
-              取 Key：{" "}
-              <a href="https://www.idatariver.com/zh-cn/console/apikeys" target="_blank" rel="noopener noreferrer">
-                idatariver 控制台 → API Keys <ExternalLink size={12} style={{ verticalAlign: "-1px" }} />
-              </a>
-              {" "}（注册免费，选中 haisou API 项目即可）
+              在 <a href="https://haisou.cc/developers#api-docs" target="_blank" rel="noopener noreferrer">海搜开发者中心</a>
+              获取开放 API Key。旧版 iDataRiver 密钥不适用。点数与站内会员积分独立，实际扣费以海搜返回为准。
             </p>
           </>
         }
@@ -846,15 +834,11 @@ async function Pan115Section() {
   );
 }
 
-async function DailySweepSection() {
+async function ManualPatrolSection() {
   await connection();
   const repository = getWorkflowRepository();
-  const times = await getDailySweepTimes(repository);
   const concurrency = await getPatrolConcurrency(repository);
   const lastSweepAt = await repository.getSetting(LAST_SWEEP_COMPLETED_AT_SETTING_KEY);
-  const { hhmm } = beijingDateTime();
-
-  const nextSlot = times.find((slot) => slot > hhmm) ?? times[0]!;
   // 坏 ISO 串（手改/旧版遗留）会让 format() 抛 RangeError 炸掉整页 SSR——先验有效性。
   const lastSweepDate = lastSweepAt ? new Date(lastSweepAt) : null;
   const lastLabel =
@@ -874,12 +858,11 @@ async function DailySweepSection() {
         <div>
           <h2 className="panel-title">
             <CalendarClock size={16} aria-hidden style={{ verticalAlign: "-2px", marginRight: 8 }} />
-            每日定时巡检
+            手动巡检
           </h2>
-          <p className="panel-note">在这些时间点自动追更：检查已追踪剧集，获取新播出或仍缺失的集数</p>
+          <p className="panel-note">点击立即巡检后，检查已追踪剧集，获取新播出或仍缺失的集数</p>
         </div>
       </div>
-      <DailySweepForm initial={times} max={MAX_DAILY_SWEEP_TIMES} />
       <PatrolConcurrencyForm initial={concurrency} max={MAX_PATROL_CONCURRENCY} />
       <div
         style={{
@@ -894,7 +877,7 @@ async function DailySweepSection() {
       >
         <PatrolNowButton />
         <span className="push-help" style={{ marginLeft: "auto" }}>
-          上次巡检 {lastLabel} · 下次巡检 {nextSlot}
+          上次巡检 {lastLabel}
         </span>
       </div>
     </section>
@@ -921,7 +904,7 @@ async function PushNotificationSection() {
             <Bell size={16} aria-hidden style={{ verticalAlign: "-2px", marginRight: 8 }} />
             推送通知
           </h2>
-          <p className="panel-note">配置推送渠道后，每日定时巡检完成时会自动推送更新播报</p>
+          <p className="panel-note">配置推送渠道后，手动巡检完成时会自动推送更新播报</p>
         </div>
       </div>
 

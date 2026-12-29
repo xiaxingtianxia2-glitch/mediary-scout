@@ -532,7 +532,7 @@ export async function runAcquisitionAgent(
 
 const REFLECTION_MAX_STEPS = 6;
 
-export const REFLECTION_SYSTEM = `You are reviewing an acquisition run that just ended, to leave notes for the NEXT run of yourself. Each run starts with no memory except these notes. Most runs are the daily patrol re-trying the SAME show's missing episodes — so the notes that matter most are what to search, what to skip, and which source to take next time.
+export const REFLECTION_SYSTEM = `You are reviewing an acquisition run that just ended, to leave notes for the NEXT run of yourself. Each run starts with no memory except these notes. Most runs are the manual patrol re-trying the SAME show's missing episodes — so the notes that matter most are what to search, what to skip, and which source to take next time.
 
 Tools: readMemory, writeMemory (upsert by name), deleteMemory. scope "title" = THIS work only (the system binds which work — you cannot address another); scope "global" = lessons useful for ANY work.
 

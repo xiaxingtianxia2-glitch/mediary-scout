@@ -301,7 +301,7 @@ describe("assrtPills", () => {
 });
 
 describe("haisouPills（输入 = getHaisouApiKey 的生效值）", () => {
-  const QUOTA: ServicePill = { label: "每日 100 次免费", tone: "neutral" };
+  const QUOTA: ServicePill = { label: "按 API 点数计费", tone: "neutral" };
   it.each<Case<typeof haisouPills>>([
     {
       name: "no key → 未配置",
@@ -309,14 +309,14 @@ describe("haisouPills（输入 = getHaisouApiKey 的生效值）", () => {
       want: [{ label: "未配置", tone: "off" }, QUOTA],
     },
     {
-      name: "key from DB → 已接入",
+      name: "key from DB → 已配置",
       input: { apiKeySet: true, fromEnv: false },
-      want: [{ label: "已接入", tone: "on" }, QUOTA],
+      want: [{ label: "已配置", tone: "on" }, QUOTA],
     },
     {
-      name: "key from env → 已接入 + 来自环境变量",
+      name: "key from env → 已配置 + 来自环境变量",
       input: { apiKeySet: true, fromEnv: true },
-      want: [{ label: "已接入", tone: "on" }, ENV, QUOTA],
+      want: [{ label: "已配置", tone: "on" }, ENV, QUOTA],
     },
   ])("$name", ({ input, want }) => {
     expect(haisouPills(input)).toEqual(want);

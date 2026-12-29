@@ -77,7 +77,6 @@ curl -H "Authorization: Bearer $TOKEN" "$BASE/api/agent/config"
   "llm": { "baseURL": "…", "modelId": "…", "apiKey": "sk-***7f2a" },
   "qualityPreference": "4K",
   "preferredLanguage": "zh",
-  "dailySweepTime": "09:30",
   "pansouBaseUrl": "…",
   "prowlarr": { "baseURL": "…", "apiKey": "***" },
   "tmdbApiKey": "***",
@@ -92,7 +91,6 @@ curl -H "Authorization: Bearer $TOKEN" "$BASE/api/agent/config"
 - `storages`：只读列出 `id` / `brand` / `name`，**不含凭据**。`brand` 取值如 `pan115` / `quark` / `guangya`。
 - `qualityPreference`：如 `"4K"` / `"1080p"`。
 - `preferredLanguage`：如 `"zh"`。
-- `dailySweepTime`：`HH:MM`，每日巡检时间。
 
 ---
 
@@ -123,7 +121,7 @@ curl -X PUT \
 - **不接受 `storages`**：改盘绑定要在桌面 app 做（QR/凭据交互无法 agent 化）。
 - **校验失败 → 400**：响应含具体字段名与失败原因，据此修正后重试。
 
-**可写字段（示例）**：`qualityPreference`、`preferredLanguage`、`dailySweepTime`、`pansouBaseUrl`、`llm.{baseURL,modelId,apiKey}`、`prowlarr.{baseURL,apiKey}`、`tmdbApiKey`、`push.{bark,serverchan,…}`。以 GET 返回的结构为准。
+**可写字段（示例）**：`qualityPreference`、`preferredLanguage`、`pansouBaseUrl`、`llm.{baseURL,modelId,apiKey}`、`prowlarr.{baseURL,apiKey}`、`tmdbApiKey`、`push.{bark,serverchan,…}`。以 GET 返回的结构为准。
 
 ---
 

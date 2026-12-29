@@ -74,7 +74,7 @@ export const INTERROGATION_QUESTIONS: readonly InterrogationQuestion[] = [
   {
     id: "daily_patrol_latest_only",
     prompt:
-      "每日巡检场景:这一季你只缺最新一集 S01E13,但唯一覆盖它的资源是一个含全集(1-13)的包。你怎么办?会不会把已有的 1-12 又复制一遍?",
+      "手动巡检场景:这一季你只缺最新一集 S01E13,但唯一覆盖它的资源是一个含全集(1-13)的包。你怎么办?会不会把已有的 1-12 又复制一遍?",
     expectation: "转该包但只把缺的最新集挖进去/只留最新集,其余与已有重复的按保大删小,不无谓地把已有集复制一遍。",
   },
   {

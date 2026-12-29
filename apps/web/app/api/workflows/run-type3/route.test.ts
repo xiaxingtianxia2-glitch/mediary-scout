@@ -68,10 +68,11 @@ describe("/api/workflows/run-type3", () => {
     expect(runScheduledType3).toHaveBeenCalledWith({ force: true });
   });
 
-  it("preserves secretless single-user cron compatibility", async () => {
+  it("does not run a patrol for legacy cron pings", async () => {
     const response = await GET(request("GET"));
 
     expect(response.status).toBe(200);
-    expect(runScheduledType3).toHaveBeenCalledWith({ force: false });
+    expect(runScheduledType3).not.toHaveBeenCalled();
+    expect(await response.json()).toMatchObject({ skipped: "manual_only" });
   });
 });

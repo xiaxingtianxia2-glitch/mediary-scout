@@ -8,7 +8,7 @@ import {
   type MediaTitle,
   type TrackedSeason,
 } from "@media-track/workflow";
-import { loadMessageThread, messageRunView, nextPatrolLabel, readTitleMessages, resolveMessageWork, swapBadgeLabel } from "./user-message-server";
+import { loadMessageThread, messageRunView, readTitleMessages, resolveMessageWork, swapBadgeLabel } from "./user-message-server";
 
 const NOW = "2026-09-27T08:00:00.000Z";
 
@@ -266,11 +266,10 @@ describe("readTitleMessages — the detail page's message decorations", () => {
     await track(repo, { drive: "cs_primary", title: show, s: season(show.id, 1) });
     const m = await repo.createUserMessage({ accountId: "acct_1", drive: "cs_primary", titleKey: show.id, body: "换", episodeTags: [], now: NOW });
 
-    const read = await readTitleMessages({ repo, scope: primary, tmdbId: 42, mediaType: "tv", sweepTimes: async () => ["06:00", "21:00"] });
+    const read = await readTitleMessages({ repo, scope: primary, tmdbId: 42, mediaType: "tv" });
 
     expect(read?.thread.messages.map((x) => x.id)).toEqual([m.id]);
     expect(read?.run).toEqual({ running: false, activity: null, waitsForRun: false });
-    expect(read?.sweepTimes).toEqual(["06:00", "21:00"]);
   });
 
   it("unified workspace (connectedStorageId: null): keeps thread messages and 待换 visible even when the title is tracked across multiple drives", async () => {
@@ -287,7 +286,6 @@ describe("readTitleMessages — the detail page's message decorations", () => {
       scope: async () => ({ accountId: "acct_1", connectedStorageId: null }),
       tmdbId: 42,
       mediaType: "movie",
-      sweepTimes: async () => ["06:00"],
     });
 
     expect(read?.thread.messages.map((x) => x.id)).toEqual([m.id]);
@@ -296,7 +294,7 @@ describe("readTitleMessages — the detail page's message decorations", () => {
   it("null when the title is not tracked on this drive", async () => {
     const repo = new InMemoryWorkflowRepository();
 
-    expect(await readTitleMessages({ repo, scope: primary, tmdbId: 42, mediaType: "tv", sweepTimes: async () => [] })).toBeNull();
+    expect(await readTitleMessages({ repo, scope: primary, tmdbId: 42, mediaType: "tv" })).toBeNull();
   });
 
   it("a failed read logs one short line and leaves the decorations out instead of failing the page", async () => {
@@ -312,7 +310,7 @@ describe("readTitleMessages — the detail page's message decorations", () => {
     };
     const lines: string[] = [];
 
-    const read = await readTitleMessages({ repo: broken, scope: primary, tmdbId: 42, mediaType: "tv", sweepTimes: async () => [], log: (line) => lines.push(line) });
+    const read = await readTitleMessages({ repo: broken, scope: primary, tmdbId: 42, mediaType: "tv", log: (line) => lines.push(line) });
 
     expect(read).toBeNull();
     expect(lines).toHaveLength(1);
@@ -328,20 +326,11 @@ describe("readTitleMessages — the detail page's message decorations", () => {
       throw new Error("connect ECONNREFUSED");
     };
 
-    expect(await readTitleMessages({ repo, scope: failing, tmdbId: 42, mediaType: "tv", sweepTimes: async () => [], log: (line) => lines.push(line) })).toBeNull();
-    expect(await readTitleMessages({ repo, scope: primary, tmdbId: 42, mediaType: "tv", sweepTimes: failing, log: (line) => lines.push(line) })).toBeNull();
-    expect(lines).toHaveLength(2);
+    expect(await readTitleMessages({ repo, scope: failing, tmdbId: 42, mediaType: "tv", log: (line) => lines.push(line) })).toBeNull();
+    expect(lines).toHaveLength(1);
   });
 });
 
-describe("nextPatrolLabel", () => {
-  it("names today's next patrol, else tomorrow's first (明早 before noon)", () => {
-    expect(nextPatrolLabel(["06:00", "21:00"], "14:02")).toBe("今天 21:00");
-    expect(nextPatrolLabel(["06:00"], "14:02")).toBe("明早 06:00");
-    expect(nextPatrolLabel(["06:00"], "05:00")).toBe("今天 06:00");
-    expect(nextPatrolLabel(["23:30"], "23:40")).toBe("明天 23:30");
-  });
-});
 
 describe("swapBadgeLabel — the 待换 badge beside the title", () => {
   it("counts a show's 待换 episodes; none → no badge", () => {

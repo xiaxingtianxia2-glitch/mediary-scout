@@ -481,10 +481,7 @@ describe("getWorkflowRepository (desktop SQLite selection)", () => {
   });
 });
 
-describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
-  // 每 tick 认领全部「已到点且今天未认领」的时间点、只跑一次 sweep —— 常开机器各
-  // slot 准点触发；迟启动（桌面）自动补跑一次；错过整天不重放。桌面与容器同一语义
-  // （原 MEDIA_TRACK_PATROL_IGNORE_TIME_GATE 特例已退役）。
+describe("runScheduledType3（manual patrol only）", () => {
   // Harness 沿用旧 desktop describe：内存 SQLite 真 get/setSetting、fake Date 钉
   // 北京钟（UTC+8）、stub runScheduledType3Monitoring 免真盘真模型。
   const monitor = vi.fn(async () => []);
@@ -523,119 +520,32 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
   });
 
   const TIMES = JSON.stringify(["06:00", "21:00"]);
-  const claims = async (repository: { getSetting(k: string): Promise<string | null> }) =>
-    JSON.parse((await repository.getSetting(rt.LAST_SWEEP_CLAIMS_SETTING_KEY)) ?? "{}");
-
-  it("到点未认领 → 跑一次并认领该 slot", async () => {
-    const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T06:30");
-    const result = await rt.runScheduledType3();
-    expect(result.skipped).toBeUndefined();
-    expect(monitor).toHaveBeenCalledTimes(1);
-    expect(await claims(repository)).toEqual({ date: "2026-07-09", slots: ["06:00"] });
-  });
-
-  it("两 slot 之间（第一个已认领）→ before_scheduled_time + 下一个 slot（今天还会再跑，别谎报 already_swept）", async () => {
-    const repository = await boot(
-      { daily_sweep_times: TIMES, last_sweep_claims: JSON.stringify({ date: "2026-07-09", slots: ["06:00"] }) },
-      "2026-07-09T06:31",
-    );
-    const result = await rt.runScheduledType3();
-    expect(result.skipped).toBe("before_scheduled_time");
-    expect(result.scheduledFor).toBe("21:00");
+  it("ignores old schedule settings even after all slots have passed", async () => {
+    await boot({ daily_sweep_times: TIMES, daily_sweep_time: "06:00" }, "2026-07-09T23:00");
+    expect(await rt.runScheduledType3()).toEqual({ skipped: "manual_only", outcomes: [] });
     expect(monitor).not.toHaveBeenCalled();
-    expect(await claims(repository)).toEqual({ date: "2026-07-09", slots: ["06:00"] });
+    expect(janitor).not.toHaveBeenCalled();
   });
 
-  it("最后一个 slot 之后且全部已认领 → already_swept_today", async () => {
-    const repository = await boot(
-      {
-        daily_sweep_times: TIMES,
-        last_sweep_claims: JSON.stringify({ date: "2026-07-09", slots: ["06:00", "21:00"] }),
-      },
-      "2026-07-09T22:00",
-    );
-    const result = await rt.runScheduledType3();
-    expect(result.skipped).toBe("already_swept_today");
-    expect(monitor).not.toHaveBeenCalled();
-    expect(repository).toBeTruthy();
-  });
-
-  it("全部未到点 → before_scheduled_time + 下一个 slot", async () => {
-    await boot({ daily_sweep_times: TIMES }, "2026-07-09T05:00");
-    const result = await rt.runScheduledType3();
-    expect(result.skipped).toBe("before_scheduled_time");
-    expect(result.scheduledFor).toBe("06:00");
-    expect(monitor).not.toHaveBeenCalled();
-  });
-
-  it("迟启动补跑：两个 slot 都过期 → 只跑一次、两个一起认领（合并）", async () => {
-    const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T22:15");
-    await rt.runScheduledType3();
-    expect(monitor).toHaveBeenCalledTimes(1);
-    expect(await claims(repository)).toEqual({ date: "2026-07-09", slots: ["06:00", "21:00"] });
-  });
-
-  it("第二个 slot 到点（第一个已认领）→ 再跑一次，追加认领", async () => {
-    const repository = await boot(
-      { daily_sweep_times: TIMES, last_sweep_claims: JSON.stringify({ date: "2026-07-09", slots: ["06:00"] }) },
-      "2026-07-09T21:00",
-    );
-    await rt.runScheduledType3();
-    expect(monitor).toHaveBeenCalledTimes(1);
-    expect(await claims(repository)).toEqual({ date: "2026-07-09", slots: ["06:00", "21:00"] });
-  });
-
-  it("跨日：昨天的认领不算数，今天照常跑并重置", async () => {
-    const repository = await boot(
-      {
-        daily_sweep_times: TIMES,
-        last_sweep_claims: JSON.stringify({ date: "2026-07-08", slots: ["06:00", "21:00"] }),
-      },
-      "2026-07-09T06:05",
-    );
-    await rt.runScheduledType3();
-    expect(monitor).toHaveBeenCalledTimes(1);
-    expect(await claims(repository)).toEqual({ date: "2026-07-09", slots: ["06:00"] });
-  });
-
-  it("sweep 整体失败 → 释放本次认领、保留已有认领", async () => {
-    const repository = await boot(
-      { daily_sweep_times: TIMES, last_sweep_claims: JSON.stringify({ date: "2026-07-09", slots: ["06:00"] }) },
-      "2026-07-09T21:02",
-    );
-    monitor.mockRejectedValueOnce(new Error("infra boom"));
-    await expect(rt.runScheduledType3()).rejects.toThrow("infra boom");
-    expect(await claims(repository)).toEqual({ date: "2026-07-09", slots: ["06:00"] });
-  });
-
-  it("force 手动跑不认领任何 slot（run-now 不吞计划）", async () => {
+  it("手动巡检不写入定时记录", async () => {
     const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T05:00");
     await rt.runScheduledType3({ force: true });
     expect(monitor).toHaveBeenCalledTimes(1);
-    expect((await repository.getSetting(rt.LAST_SWEEP_CLAIMS_SETTING_KEY)) ?? null).toBeNull();
+    expect((await repository.getSetting("last_sweep_claims")) ?? null).toBeNull();
   });
 
-  it("升级迁移：legacy last_sweep_date=今天 → 已到点的 slot 视为已认领（不重扫），未到的 slot 照常预告", async () => {
-    await boot({ daily_sweep_times: TIMES, last_sweep_date: "2026-07-09" }, "2026-07-09T12:00");
-    const result = await rt.runScheduledType3();
-    expect(monitor).not.toHaveBeenCalled(); // 升级当日绝不按新语义重扫
-    expect(result.skipped).toBe("before_scheduled_time"); // 21:00 今天还会照常跑
-    expect(result.scheduledFor).toBe("21:00");
-  });
-
-  it("更新暂停期间：定时和手动巡检都不跑、不认领时间点，暂停结束后照常补跑", async () => {
+  it("更新暂停期间不执行手动巡检", async () => {
     const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T06:30");
     const { setUpdateHold, clearUpdateHold } = await import("./update-hold");
     setUpdateHold(Date.now(), 60_000);
     try {
-      expect(await rt.runScheduledType3()).toEqual({ skipped: "update_in_progress", outcomes: [] });
       expect(await rt.runScheduledType3({ force: true })).toEqual({ skipped: "update_in_progress", outcomes: [] });
       expect(monitor).not.toHaveBeenCalled();
-      expect((await repository.getSetting(rt.LAST_SWEEP_CLAIMS_SETTING_KEY)) ?? null).toBeNull();
+      expect((await repository.getSetting("last_sweep_claims")) ?? null).toBeNull();
     } finally {
       clearUpdateHold();
     }
-    const result = await rt.runScheduledType3();
+    const result = await rt.runScheduledType3({ force: true });
     expect(result.skipped).toBeUndefined();
     expect(monitor).toHaveBeenCalledTimes(1);
   });
@@ -668,7 +578,7 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
     }
   });
 
-  it("更新暂停在巡检途中生效：释放本次认领的时间点、不记完成，新版本当天补跑", async () => {
+  it("更新暂停在巡检途中生效：不记完成，可手动重试", async () => {
     const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T06:30");
     const { setUpdateHold, clearUpdateHold } = await import("./update-hold");
     // The hold is taken after the entry check, while the sweep runs.
@@ -678,31 +588,28 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
       return [];
     }) as never);
     try {
-      const result = await rt.runScheduledType3();
+      const result = await rt.runScheduledType3({ force: true });
       expect(result.skipped).toBe("update_in_progress");
-      expect(await claims(repository)).toEqual({ date: "2026-07-09", slots: [] });
       expect((await repository.getSetting(rt.LAST_SWEEP_COMPLETED_AT_SETTING_KEY)) ?? null).toBeNull();
     } finally {
       clearUpdateHold();
     }
     monitor.mockImplementation(async () => []);
-    const again = await rt.runScheduledType3();
+    const again = await rt.runScheduledType3({ force: true });
     expect(again.skipped).toBeUndefined();
-    expect(await claims(repository)).toEqual({ date: "2026-07-09", slots: ["06:00"] });
   });
 
-  it("staging 清理因更新暂停停下：同样释放时间点、不记完成", async () => {
+  it("staging 清理因更新暂停停下：不记完成", async () => {
     const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T06:30");
     janitor.mockImplementation((async () => ({ held: true })) as never);
-    const result = await rt.runScheduledType3();
+    const result = await rt.runScheduledType3({ force: true });
     expect(result.skipped).toBe("update_in_progress");
-    expect(await claims(repository)).toEqual({ date: "2026-07-09", slots: [] });
     expect((await repository.getSetting(rt.LAST_SWEEP_COMPLETED_AT_SETTING_KEY)) ?? null).toBeNull();
     const passed = (janitor.mock.calls[0] as unknown as [{ mayStartRun?: () => boolean }])[0].mayStartRun;
     expect(typeof passed).toBe("function");
   });
 
-  it("暂停在巡检和清理都查过之后才生效：也释放时间点、不记完成", async () => {
+  it("暂停在巡检和清理都查过之后才生效：不记完成", async () => {
     const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T06:30");
     const { setUpdateHold, clearUpdateHold } = await import("./update-hold");
     // No reservation candidates and no shows to clean: neither ever asks mayStartRun.
@@ -711,9 +618,8 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
       return { held: false };
     }) as never);
     try {
-      const result = await rt.runScheduledType3();
+      const result = await rt.runScheduledType3({ force: true });
       expect(result.skipped).toBe("update_in_progress");
-      expect(await claims(repository)).toEqual({ date: "2026-07-09", slots: [] });
       expect((await repository.getSetting(rt.LAST_SWEEP_COMPLETED_AT_SETTING_KEY)) ?? null).toBeNull();
     } finally {
       clearUpdateHold();
@@ -733,9 +639,9 @@ describe("runScheduledType3（per-slot 认领 + 合并补跑）", () => {
     expect(inFlightCount()).toBe(0);
   });
 
-  it("成功后写 last_sweep_completed_at（含定时路径）", async () => {
+  it("成功后写 last_sweep_completed_at", async () => {
     const repository = await boot({ daily_sweep_times: TIMES }, "2026-07-09T06:30");
-    await rt.runScheduledType3();
+    await rt.runScheduledType3({ force: true });
     expect(await repository.getSetting(rt.LAST_SWEEP_COMPLETED_AT_SETTING_KEY)).toBeTruthy();
   });
 });
@@ -779,45 +685,6 @@ describe("getPatrolConcurrency", () => {
     for (const bad of [null, "", "0", "6", "2.5", "-1", "abc"]) {
       expect(await getPatrolConcurrency(repo(bad)), String(bad)).toBe(1);
     }
-  });
-});
-
-describe("getDailySweepTimes（多时间点 + 迁移回退）", () => {
-  const repo = (settings: Record<string, string>) => ({
-    getSetting: async (key: string) => settings[key] ?? null,
-  });
-
-  it("解析 JSON 数组：去重、升序、剔除非法项", async () => {
-    const { getDailySweepTimes } = await import("./workflow-runtime");
-    const times = await getDailySweepTimes(
-      repo({ daily_sweep_times: JSON.stringify(["21:00", "06:00", "21:00", "bogus", "25:00"]) }),
-    );
-    expect(times).toEqual(["06:00", "21:00"]);
-  });
-
-  it("超过 6 个只保留前 6（升序后）", async () => {
-    const { getDailySweepTimes } = await import("./workflow-runtime");
-    const eight = ["01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00", "08:00"];
-    const times = await getDailySweepTimes(repo({ daily_sweep_times: JSON.stringify(eight) }));
-    expect(times).toEqual(eight.slice(0, 6));
-  });
-
-  it("新 key 缺失 → 回退 legacy 单值 daily_sweep_time", async () => {
-    const { getDailySweepTimes } = await import("./workflow-runtime");
-    expect(await getDailySweepTimes(repo({ daily_sweep_time: "08:30" }))).toEqual(["08:30"]);
-  });
-
-  it("两个 key 都没有/新 key 是烂 JSON → 默认 [\"06:00\"]", async () => {
-    const { getDailySweepTimes } = await import("./workflow-runtime");
-    expect(await getDailySweepTimes(repo({}))).toEqual(["06:00"]);
-    expect(await getDailySweepTimes(repo({ daily_sweep_times: "not-json" }))).toEqual(["06:00"]);
-    expect(await getDailySweepTimes(repo({ daily_sweep_times: "[]" }))).toEqual(["06:00"]);
-  });
-
-  it("legacy 单值也做范围校验：99:99 之类非法值回默认（否则 slot 永远到不了点）", async () => {
-    const { getDailySweepTimes, getDailySweepTime } = await import("./workflow-runtime");
-    expect(await getDailySweepTime(repo({ daily_sweep_time: "99:99" }))).toBe("06:00");
-    expect(await getDailySweepTimes(repo({ daily_sweep_time: "25:00" }))).toEqual(["06:00"]);
   });
 });
 

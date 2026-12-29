@@ -8,109 +8,100 @@ import {
 } from "./background-worker";
 
 describe("drainQueueOnce — the in-process queue drainer (one tick)", () => {
-  it("claims queued runs until the queue is idle, then runs the daily sweep once", async () => {
+  it("ignores a legacy patrol callback even when the queue is idle", async () => {
+    const legacy = { runNext: async () => ({ status: "idle" }), runScheduled: vi.fn() };
+    await drainQueueOnce(legacy);
+    expect(legacy.runScheduled).not.toHaveBeenCalled();
+  });
+
+  it("claims queued runs until the queue is idle, without invoking patrol", async () => {
     const statuses = ["ran", "ran", "idle"] as const;
     let i = 0;
     const runNext = vi.fn(async () => ({ status: statuses[i++] ?? "idle" }));
-    const runScheduled = vi.fn(async () => ({ outcomes: [] }));
 
-    const drained = await drainQueueOnce({ runNext, runScheduled });
+    const drained = await drainQueueOnce({ runNext });
 
     expect(drained).toBe(2); // two runs executed before idle
     expect(runNext).toHaveBeenCalledTimes(3); // two ran + one idle
-    expect(runScheduled).toHaveBeenCalledTimes(1);
   });
 
-  it("does nothing but the sweep when the queue is already idle", async () => {
+  it("does nothing when the queue is already idle", async () => {
     const runNext = vi.fn(async () => ({ status: "idle" as const }));
-    const runScheduled = vi.fn(async () => ({ outcomes: [] }));
 
-    const drained = await drainQueueOnce({ runNext, runScheduled });
+    const drained = await drainQueueOnce({ runNext });
 
     expect(drained).toBe(0);
     expect(runNext).toHaveBeenCalledTimes(1);
-    expect(runScheduled).toHaveBeenCalledTimes(1);
   });
 
   it("stops at the safety cap so a never-idle queue can't spin forever in one tick", async () => {
     const runNext = vi.fn(async () => ({ status: "ran" as const }));
-    const runScheduled = vi.fn(async () => ({ outcomes: [] }));
 
-    const drained = await drainQueueOnce({ runNext, runScheduled, maxDrains: 5 });
+    const drained = await drainQueueOnce({ runNext, maxDrains: 5 });
 
     expect(drained).toBe(5);
     expect(runNext).toHaveBeenCalledTimes(5);
   });
 
-  it("a failing runNext does not prevent the daily sweep from being attempted", async () => {
+  it("a failing runNext ends the drain safely", async () => {
     const runNext = vi.fn(async () => {
       throw new Error("transient queue failure");
     });
-    const runScheduled = vi.fn(async () => ({ outcomes: [] }));
 
-    const drained = await drainQueueOnce({ runNext, runScheduled });
+    const drained = await drainQueueOnce({ runNext });
 
     expect(drained).toBe(0);
-    expect(runScheduled).toHaveBeenCalledTimes(1);
   });
 
   // Fresh instance with no drive connected yet: the worker can't acquire anywhere,
-  // so it must skip BOTH drain and sweep QUIETLY — not call them and let them throw
+  // so it must skip the drain QUIETLY — not call them and let them throw
   // "PAN115_COOKIE is required" every tick, which spammed the logs and made new users
   // think the deploy was broken.
-  it("skips drain AND sweep quietly when no drive is configured", async () => {
+  it("skips drain quietly when no drive is configured", async () => {
     const runNext = vi.fn(async () => ({ status: "idle" as const }));
-    const runScheduled = vi.fn(async () => ({ outcomes: [] }));
     const isDriveConfigured = vi.fn(async () => false);
 
-    const drained = await drainQueueOnce({ runNext, runScheduled, isDriveConfigured });
+    const drained = await drainQueueOnce({ runNext, isDriveConfigured });
 
     expect(drained).toBe(0);
     expect(isDriveConfigured).toHaveBeenCalledTimes(1);
     expect(runNext).not.toHaveBeenCalled(); // never tried → no "drain failed" throw
-    expect(runScheduled).not.toHaveBeenCalled(); // never tried → no "daily sweep failed" throw
   });
 
-  it("drains + sweeps normally when a drive IS configured", async () => {
+  it("drains normally when a drive IS configured", async () => {
     const runNext = vi.fn(async () => ({ status: "idle" as const }));
-    const runScheduled = vi.fn(async () => ({ outcomes: [] }));
 
-    await drainQueueOnce({ runNext, runScheduled, isDriveConfigured: async () => true });
+    await drainQueueOnce({ runNext, isDriveConfigured: async () => true });
 
     expect(runNext).toHaveBeenCalledTimes(1);
-    expect(runScheduled).toHaveBeenCalledTimes(1);
   });
 
-  it("runs the auto-update check after the sweep and survives its failure", async () => {
+  it("runs the auto-update check after the drain and survives its failure", async () => {
     const calls: string[] = [];
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const drained = await drainQueueOnce({
         runNext: async () => ({ status: "idle" }),
-        runScheduled: async () => void calls.push("sweep"),
         autoUpdate: async () => {
           calls.push("auto");
           throw new Error("boom");
         },
       });
       expect(drained).toBe(0);
-      expect(calls).toEqual(["sweep", "auto"]);
+      expect(calls).toEqual(["auto"]);
       expect(error).toHaveBeenCalledWith(expect.stringContaining("auto-update check failed: boom"));
     } finally {
       error.mockRestore();
     }
   });
 
-  it("checks auto-update even when a failing drain and sweep came first", async () => {
+  it("checks auto-update even when a failing drain came first", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const autoUpdate = vi.fn(async () => undefined);
       await drainQueueOnce({
         runNext: async () => {
           throw new Error("queue down");
-        },
-        runScheduled: async () => {
-          throw new Error("sweep down");
         },
         autoUpdate,
       });
@@ -122,14 +113,12 @@ describe("drainQueueOnce — the in-process queue drainer (one tick)", () => {
 
   it("still checks auto-update when no drive is configured (it does not touch any drive)", async () => {
     const runNext = vi.fn(async () => ({ status: "idle" as const }));
-    const runScheduled = vi.fn(async () => ({ outcomes: [] }));
     const autoUpdate = vi.fn(async () => undefined);
 
-    const drained = await drainQueueOnce({ runNext, runScheduled, autoUpdate, isDriveConfigured: async () => false });
+    const drained = await drainQueueOnce({ runNext, autoUpdate, isDriveConfigured: async () => false });
 
     expect(drained).toBe(0);
     expect(runNext).not.toHaveBeenCalled();
-    expect(runScheduled).not.toHaveBeenCalled();
     expect(autoUpdate).toHaveBeenCalledTimes(1);
   });
 });
@@ -159,25 +148,19 @@ describe("startBackgroundWorker — the in-process worker loop (auto-drive)", ()
       }
       return { status: "idle" };
     });
-    const runScheduled = vi.fn(async () => {
-      order.push("sweep");
-    });
-
-    startBackgroundWorker({ pollMs: 1000, runtime: { runNext, runScheduled, recover } });
+    startBackgroundWorker({ pollMs: 1000, runtime: { runNext, recover } });
     // flush the immediate recovery + first tick (both kicked synchronously on start)
     await vi.advanceTimersByTimeAsync(0);
 
     expect(order[0]).toBe("recover"); // recovery happens before the first drain
     expect(recover).toHaveBeenCalledTimes(1);
     expect(runNext).toHaveBeenCalled(); // the queued run was drained automatically
-    expect(runScheduled).toHaveBeenCalled();
   });
 
   it("is idempotent — a second start does not spawn a second loop", async () => {
     const runtime = {
       recover: vi.fn(async () => 0),
       runNext: vi.fn(async () => ({ status: "idle" })),
-      runScheduled: vi.fn(async () => undefined),
     };
 
     startBackgroundWorker({ pollMs: 1000, runtime });
@@ -192,7 +175,6 @@ describe("startBackgroundWorker — the in-process worker loop (auto-drive)", ()
     const runtime = {
       recover: vi.fn(async () => 0),
       runNext: vi.fn(async () => ({ status: "idle" })),
-      runScheduled: vi.fn(async () => undefined),
       autoUpdate: vi.fn(async () => {
         inFlightDuringCheck = inFlightCount();
       }),
@@ -210,7 +192,6 @@ describe("startBackgroundWorker — the in-process worker loop (auto-drive)", ()
     const runtime = {
       recover: vi.fn(async () => 0),
       runNext: vi.fn(async () => ({ status: "idle" })),
-      runScheduled: vi.fn(async () => undefined),
     };
 
     startBackgroundWorker({ pollMs: 1000, runtime });
@@ -228,7 +209,6 @@ describe("startBackgroundWorker — the in-process worker loop (auto-drive)", ()
         seen = inFlightCount();
         return { status: "idle" };
       }),
-      runScheduled: vi.fn(async () => undefined),
     };
     startBackgroundWorker({ pollMs: 1000, runtime });
     await vi.advanceTimersByTimeAsync(0);
@@ -244,66 +224,39 @@ describe("startBackgroundWorker — the in-process worker loop (auto-drive)", ()
     const runtime = {
       recover: vi.fn(async () => 0),
       runNext: q.runNext,
-      runScheduled: vi.fn(async () => undefined),
       concurrency: vi.fn(async () => 2),
     };
     startBackgroundWorker({ pollMs: 1000, runtime });
     await vi.advanceTimersByTimeAsync(0);
     expect(q.events).toEqual(["start a", "start b"]);
-    expect(runtime.runScheduled).not.toHaveBeenCalled();
     q.finish("a");
     q.finish("b");
     await vi.advanceTimersByTimeAsync(0);
-    expect(runtime.runScheduled).toHaveBeenCalledTimes(1);
   });
 
   it("starts nothing while the update hold is on, and resumes once it is released", async () => {
     const runtime = {
       recover: vi.fn(async () => 0),
       runNext: vi.fn(async () => ({ status: "idle" })),
-      runScheduled: vi.fn(async () => undefined),
     };
     setUpdateHold(Date.now(), 60_000);
     try {
       startBackgroundWorker({ pollMs: 1000, runtime });
       await vi.advanceTimersByTimeAsync(3000);
       expect(runtime.runNext).not.toHaveBeenCalled();
-      expect(runtime.runScheduled).not.toHaveBeenCalled();
     } finally {
       clearUpdateHold();
     }
     await vi.advanceTimersByTimeAsync(1000);
     expect(runtime.runNext).toHaveBeenCalled();
-    expect(runtime.runScheduled).toHaveBeenCalled();
   });
 });
 
-describe("defaultRuntime — 巡检调度接线（IGNORE_TIME_GATE 特例已退役）", () => {
-  // per-slot 认领语义下桌面与容器同一入口：runScheduledType3 无参调用，闸全在
-  // 内核里。曾经的 MEDIA_TRACK_PATROL_IGNORE_TIME_GATE 桌面特例（零点巡检 bug 源头）
-  // 已删除——这里锁死它不复活。
+describe("defaultRuntime — queue and update wiring", () => {
   afterEach(() => {
     vi.doUnmock("./workflow-runtime");
     vi.resetModules();
   });
-
-  async function runScheduledSpy(): Promise<ReturnType<typeof vi.fn>> {
-    const spy = vi.fn(async () => ({ outcomes: [] }));
-    vi.resetModules();
-    vi.doMock("./workflow-runtime", () => ({
-      runNextQueuedWorkflow: vi.fn(async () => ({ status: "idle" })),
-      runScheduledType3: spy,
-      runAutoUpdateIfDue: vi.fn(async () => undefined),
-      runTmdbEnrichmentWarmIfDue: vi.fn(async () => undefined),
-      recoverOrphanedRuns: vi.fn(async () => 0),
-      workerHasConfiguredDrive: vi.fn(async () => true),
-      getWorkerConcurrency: vi.fn(async () => 1),
-    }));
-    const { defaultRuntime } = await import("./background-worker");
-    const runtime = await defaultRuntime();
-    await runtime.runScheduled();
-    return spy;
-  }
 
   async function loadDefaultRuntime(
     runAutoUpdateIfDue: ReturnType<typeof vi.fn>,
@@ -312,7 +265,6 @@ describe("defaultRuntime — 巡检调度接线（IGNORE_TIME_GATE 特例已退�
     vi.resetModules();
     vi.doMock("./workflow-runtime", () => ({
       runNextQueuedWorkflow: vi.fn(async () => ({ status: "idle" })),
-      runScheduledType3: vi.fn(async () => ({ outcomes: [] })),
       runAutoUpdateIfDue,
       runTmdbEnrichmentWarmIfDue,
       recoverOrphanedRuns: vi.fn(async () => 0),
@@ -330,7 +282,6 @@ describe("defaultRuntime — 巡检调度接线（IGNORE_TIME_GATE 特例已退�
     vi.doMock("./workflow-runtime", () => ({
       runNextQueuedWorkflow,
       getWorkerConcurrency,
-      runScheduledType3: vi.fn(async () => ({ outcomes: [] })),
       runAutoUpdateIfDue: vi.fn(async () => undefined),
       runTmdbEnrichmentWarmIfDue: vi.fn(async () => undefined),
       recoverOrphanedRuns: vi.fn(async () => 0),
@@ -354,15 +305,6 @@ describe("defaultRuntime — 巡检调度接线（IGNORE_TIME_GATE 特例已退�
     expect(warmSpy).toHaveBeenCalledTimes(1);
   });
 
-  it("runScheduled → runScheduledType3 无参调用（无 ignoreTimeGate，即使 env 残留 flag）", async () => {
-    process.env.MEDIA_TRACK_PATROL_IGNORE_TIME_GATE = "1";
-    try {
-      const spy = await runScheduledSpy();
-      expect(spy).toHaveBeenCalledWith();
-    } finally {
-      delete process.env.MEDIA_TRACK_PATROL_IGNORE_TIME_GATE;
-    }
-  });
 });
 
 /**
@@ -411,22 +353,19 @@ describe("drainQueueOnce — several queued runs at once (the 同时处理 setti
       { id: "a", drive: "cs_115" },
       { id: "b", drive: "cs_guangya" },
     ]);
-    const runScheduled = vi.fn(async () => undefined);
-    const drain = drainQueueOnce({ runNext: q.runNext, runScheduled, concurrency: async () => 2, pollMs: 1, sleep: poll });
+    const drain = drainQueueOnce({ runNext: q.runNext, concurrency: async () => 2, pollMs: 1, sleep: poll });
 
     await until(() => q.events.includes("start b"));
     expect(q.events).toEqual(["start a", "start b"]); // b started while a is still going
     q.finish("a");
     q.finish("b");
     expect(await drain).toBe(2);
-    expect(runScheduled).toHaveBeenCalledTimes(1);
   });
 
   it("starts a run queued while another drive's run is going (护肝人 on 115, then on 光鸭)", async () => {
     const q = fakeQueue([{ id: "115", drive: "cs_115" }]);
     const drain = drainQueueOnce({
       runNext: q.runNext,
-      runScheduled: async () => undefined,
       concurrency: async () => 5,
       pollMs: 1,
       sleep: poll,
@@ -449,7 +388,6 @@ describe("drainQueueOnce — several queued runs at once (the 同时处理 setti
     ]);
     const drain = drainQueueOnce({
       runNext: q.runNext,
-      runScheduled: async () => undefined,
       concurrency: async () => 3,
       pollMs: 1,
       sleep: poll,
@@ -486,18 +424,16 @@ describe("drainQueueOnce — several queued runs at once (the 同时处理 setti
       { id: "a2", drive: "cs_a" },
     ]);
     const { runNext, state } = holdClaim(q, 2);
-    const runScheduled = vi.fn(async () => void q.events.push("sweep"));
-    const drain = drainQueueOnce({ runNext, runScheduled, concurrency: async () => 2, pollMs: 1, sleep: poll });
+    const drain = drainQueueOnce({ runNext, concurrency: async () => 2, pollMs: 1, sleep: poll });
 
     await until(() => state.calls === 2); // this claim skips cs_a: a1 is going
     q.finish("a1");
     await until(() => q.events.includes("finish a1"));
     state.release(); // comes back empty-handed, with a1's drive still skipped
-    await until(() => q.events.includes("start a2") || q.events.includes("sweep"));
-    expect(q.events).toEqual(["start a1", "finish a1", "start a2"]); // not the sweep first
+    await until(() => q.events.includes("start a2"));
+    expect(q.events).toEqual(["start a1", "finish a1", "start a2"]);
     q.finish("a2");
     expect(await drain).toBe(2);
-    expect(q.events.at(-1)).toBe("sweep");
   });
 
   it("looks again at once when that happens while other runs are still going", async () => {
@@ -509,7 +445,6 @@ describe("drainQueueOnce — several queued runs at once (the 同时处理 setti
     const { runNext, state } = holdClaim(q, 3);
     const drain = drainQueueOnce({
       runNext,
-      runScheduled: async () => undefined,
       concurrency: async () => 3,
       pollMs: 1,
       // Never wakes by itself: only a run finishing makes the drain look again.
@@ -534,7 +469,6 @@ describe("drainQueueOnce — several queued runs at once (the 同时处理 setti
     ]);
     const drain = drainQueueOnce({
       runNext: q.runNext,
-      runScheduled: async () => undefined,
       concurrency: async () => 1,
       pollMs: 1,
       sleep: poll,
@@ -557,7 +491,6 @@ describe("drainQueueOnce — several queued runs at once (the 同时处理 setti
     ]);
     const drain = drainQueueOnce({
       runNext: q.runNext,
-      runScheduled: async () => undefined,
       concurrency: async () => 3,
       pollMs: 1,
       sleep: poll,
@@ -577,23 +510,6 @@ describe("drainQueueOnce — several queued runs at once (the 同时处理 setti
     expect(await drain).toBe(3);
   });
 
-  it("runs the daily sweep only after every drained run has finished", async () => {
-    const q = fakeQueue([
-      { id: "a", drive: "cs_a" },
-      { id: "b", drive: "cs_b" },
-    ]);
-    const runScheduled = vi.fn(async () => void q.events.push("sweep"));
-    const drain = drainQueueOnce({ runNext: q.runNext, runScheduled, concurrency: async () => 2, pollMs: 1, sleep: poll });
-
-    await until(() => q.events.includes("start b"));
-    q.finish("b");
-    await settle();
-    expect(runScheduled).not.toHaveBeenCalled();
-    q.finish("a");
-    await drain;
-    expect(q.events.at(-1)).toBe("sweep");
-    expect(q.events.indexOf("sweep")).toBeGreaterThan(q.events.indexOf("finish a"));
-  });
 
   it("starts no more than the safety cap in one tick", async () => {
     const q = fakeQueue([
@@ -603,7 +519,6 @@ describe("drainQueueOnce — several queued runs at once (the 同时处理 setti
     ]);
     const drain = drainQueueOnce({
       runNext: q.runNext,
-      runScheduled: async () => undefined,
       concurrency: async () => 3,
       maxDrains: 2,
       pollMs: 1,
@@ -618,7 +533,7 @@ describe("drainQueueOnce — several queued runs at once (the 同时处理 setti
     expect(await drain).toBe(2);
   });
 
-  it("a claim that throws starts nothing more; the run already going finishes and the sweep still runs", async () => {
+  it("a claim that throws starts nothing more; the run already going finishes and the drain returns", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const q = fakeQueue([{ id: "a", drive: "cs_a" }]);
@@ -628,15 +543,13 @@ describe("drainQueueOnce — several queued runs at once (the 同时处理 setti
         if (calls === 2) throw new Error("db down");
         return q.runNext(claim);
       });
-      const runScheduled = vi.fn(async () => undefined);
-      const drain = drainQueueOnce({ runNext, runScheduled, concurrency: async () => 3, pollMs: 1, sleep: poll });
+      const drain = drainQueueOnce({ runNext, concurrency: async () => 3, pollMs: 1, sleep: poll });
 
       await until(() => calls >= 2);
       await settle();
       expect(calls).toBe(2); // no claim after the failed one
       q.finish("a");
       expect(await drain).toBe(1);
-      expect(runScheduled).toHaveBeenCalledTimes(1);
       expect(error).toHaveBeenCalledWith(expect.stringContaining("drain failed: db down"));
     } finally {
       error.mockRestore();
