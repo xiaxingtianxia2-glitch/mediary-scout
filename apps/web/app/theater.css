@@ -1610,3 +1610,17 @@
     }
   }
 }
+
+.m2-sub-review {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 13px;
+  margin: 10px 0;
+}
+.m2-sub-review input { margin-top: 3px; accent-color: var(--m2-accent-text); }
+.m2-sub-review small { display: block; color: var(--m2-ink-2); margin-top: 3px; }
+.m2-sub-candidate b { overflow-wrap: anywhere; }
+.m2-sub-other { margin-bottom: 10px; }
+.m2-sub-candidate .m2-sub-verdict[data-match="likely"] { color: var(--m2-accent-text); }
+.m2-sub-candidate .m2-sub-verdict[data-match="different"] { color: #da9c55; }

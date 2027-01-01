@@ -164,7 +164,7 @@ export class AssrtSubtitleProvider {
         ? str(entry["m_subtype"]) : "";
       const title = legacyName
         ? [Array.from(legacyName).slice(0, 74).join(""), legacyFormat && "(" + legacyFormat + ")"].filter(Boolean).join(" ")
-        : cleanSubtitleTitle(publicTitlePart(nativeName), publicTitlePart(videoName)) || "射手网字幕";
+        : cleanSubtitleTitle(publicTitlePart(nativeName) || (!nativeName.includes("://") ? publicTitlePart(nativeName.split("/")[0]!.trim()) : ""), publicTitlePart(videoName)) || "射手网字幕";
       let lang = isRecord(entry["lang"]) ? cleanSubtitleTitle(publicPart(str(entry["lang"]["desc"]).trim())) : "";
       if (!lang && legacy) lang = publicPart(str(entry["m_lang"]).replace(/&nbsp;/gi, " ").trim());
       const descriptors = Array.isArray(entry["filelist"]) ? entry["filelist"].slice(0, 120).flatMap(file => {

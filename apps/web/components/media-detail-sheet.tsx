@@ -1117,6 +1117,7 @@ export function MediaDetailSheet({
           tmdbId={view.tmdbId}
           mediaType={mediaType}
           title={view.title}
+          year={view.year}
           originalTitle={view.originalTitle !== view.title ? view.originalTitle : undefined}
           viewScope={viewScope}
           capabilities={payload?.subtitleCapabilities}

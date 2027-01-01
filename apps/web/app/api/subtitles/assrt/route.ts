@@ -30,7 +30,8 @@ import {
   requireSubtitleApiAuth,
   serializeLocalSubtitle,
 } from "../../../../lib/subtitle-api-auth";
-import { getWorkflowRepository } from "../../../../lib/workflow-runtime";
+import { movieIdentity, reviewMovieLabels, type FilmIdentity } from "../../../../lib/subtitle-film-match";
+import { getAccountScopedSettings, getAgentModelForSearch, getWorkflowRepository } from "../../../../lib/workflow-runtime";
 
 const MAX_ASSRT_JSON_BODY_BYTES = 64 * 1024;
 
@@ -85,11 +86,16 @@ export async function GET(request: NextRequest) {
   }
   if (!capabilities.canConfigureSources) return subtitleError("restricted");
   const cfg = await localSubtitleConfig(repository, auth.accountId);
+  const target = { title: params.get("filmTitle") || keyword, original: params.get("originalTitle") || "",
+    year: Number(params.get("filmYear")) || 0 };
+  const ai = mediaType === "movie" && request.headers.get("X-Mediary-Subtitle-Review") === "1" &&
+    isSameOriginMutation(request) && safeSubtitleLabel(target.title, 160) &&
+    (!target.original || safeSubtitleLabel(target.original, 160));
   function present(rows: AssrtCandidate[]) {
     const secrets = subtitleSecrets(cfg, rows);
     return rows.map(candidate => {
       const { ref: _ref, ...display } = displayHit("", candidate, secrets, hints);
-      return { ...display, id: candidate.id, ...(candidate.externalId ? { externalId: candidate.externalId } : {}) };
+      return { ...display, ...(mediaType === "movie" ? movieIdentity(candidate.title, target, secrets) : {}), id: candidate.id, ...(candidate.externalId ? { externalId: candidate.externalId } : {}) };
     });
   }
   return subtitleSearchResponse(stream, signal, async (bound, progress) => {
@@ -104,7 +110,17 @@ export async function GET(request: NextRequest) {
       } : undefined);
       if (bound.aborted) return subtitleError("partition_changed");
       if (issue && !candidates.length) return subtitleError(issue, undefined, detail);
-      return NextResponse.json({ candidates: present(candidates), capabilities, ...(issue ? { warning: detail || "部分字幕来源未能完成查询。" } : {}) },
+      const items = present(candidates);
+      const notes = issue ? [detail || "部分字幕来源未能完成查询。"] : [];
+      if (ai && items.length) {
+        try {
+          const model = await getAgentModelForSearch(getAccountScopedSettings(auth.accountId, repository));
+          const reviewed = await reviewMovieLabels(items as FilmIdentity[], target, model, bound);
+          notes.push(reviewed ? "AI 已复核候选片名，年份明显不同的结果由本地规则折叠。" : "未获得 AI 判断，已保留本地判断结果。");
+        } catch { notes.push("AI 复核暂不可用，已保留本地判断结果。"); }
+        if (bound.aborted) return subtitleError("partition_changed");
+      }
+      return NextResponse.json({ candidates: items, capabilities, ...(notes.length ? { warning: notes.join(" ") } : {}) },
         { headers: SUBTITLE_NO_STORE });
     } catch (error) {
       if (bound.aborted) return subtitleError("partition_changed");

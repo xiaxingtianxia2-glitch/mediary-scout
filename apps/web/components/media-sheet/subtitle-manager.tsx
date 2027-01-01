@@ -19,6 +19,7 @@ import {
   Upload,
   WifiOff,
 } from "lucide-react";
+import type { FilmIdentity } from "../../lib/subtitle-film-match";
 import type { AssrtCandidate } from "@media-track/workflow";
 import { safeSubtitleLabel, subtitleFormat, type SubtitleHit, type SubtitleHints } from "@media-track/workflow/sync";
 import { getDesktopBridge } from "../../lib/desktop-player";
@@ -41,6 +42,7 @@ export interface SubtitleModalHeader {
 interface Props {
   tmdbId: number;
   title: string;
+  year?: number | undefined;
   originalTitle?: string | undefined;
   mediaType: "movie" | "tv" | "anime";
   seasonNumber: number;
@@ -71,7 +73,7 @@ interface Props {
 }
 
 type Stage = "browse" | "looking" | "matches" | "importing" | "ready" | "delete" | "setup";
-type Candidate = (AssrtCandidate | SubtitleHit) & { version?: string; format?: SubtitleHit["format"]; matched?: boolean };
+type Candidate = (AssrtCandidate | SubtitleHit) & Partial<FilmIdentity> & { version?: string; format?: SubtitleHit["format"]; matched?: boolean };
 type SetupProvider = "assrt" | "subdl";
 
 const MAX_SINGLE_BYTES = 20 * 1024 * 1024;
@@ -167,6 +169,7 @@ export function SubtitleManager({
   tmdbId,
   title,
   originalTitle,
+  year,
   mediaType,
   seasonNumber,
   episodeNumber,
@@ -193,6 +196,8 @@ export function SubtitleManager({
   const [snapshot, setSnapshot] = useState<{ base: Props["capabilities"]; value: SubtitleCapabilities }>();
   const [stage, setStage] = useState<Stage>("browse");
   const [query, setQuery] = useState(title);
+  const [showOther, setShowOther] = useState(false);
+  const [aiReview, setAiReview] = useState(false);
   const [matchesState, setMatchesState] = useState<{ hostEpoch: number; items: Candidate[] } | null>(null);
   const [remaining, setRemaining] = useState(0);
   const [versions, setVersions] = useState<{ key: string; items: Candidate[] } | null>(null);
@@ -248,6 +253,8 @@ export function SubtitleManager({
       ? matchesState.items
       : null;
 
+  const otherCount = matches?.filter(item => item.filmMatch === "different").length ?? 0;
+  const shown = matches?.filter(item => showOther || item.filmMatch !== "different") ?? [];
   const updateCap = useCallback(
     (value: SubtitleCapabilities) => {
       setSnapshot({ base: capabilities, value });
@@ -473,7 +480,10 @@ export function SubtitleManager({
       if (initiatedScope) headers.set("X-Mediary-View", initiatedScope);
       const current = () => !ctrl.signal.aborted && seq === generationRef.current && activeScopeRef.current === initiatedScope;
       const read = async () => {
-        if (action === "search") headers.set("Accept", "application/x-ndjson");
+        if (action === "search") {
+          headers.set("Accept", "application/x-ndjson");
+          if (aiReview && !series && !viaHost) headers.set("X-Mediary-Subtitle-Review", "1");
+        }
         const response = await fetch(path, { ...init, headers, signal: ctrl.signal, cache: "no-store" });
         const data = await readSubtitlePages<ResponseData>(response, page => {
           if (!current() || !page.candidates?.length || typeof page.pending !== "number") return;
@@ -686,7 +696,13 @@ export function SubtitleManager({
     if (overrideQuery !== undefined) setQuery(overrideQuery);
     setMatchesState(null);
     setVersions(null);
+    setShowOther(false);
     const params = new URLSearchParams({ q, tmdbId: String(tmdbId), mediaType });
+    if (!series && !viaHost) {
+      params.set("filmTitle", title);
+      if (year) params.set("filmYear", String(year));
+      if (originalTitle) params.set("originalTitle", originalTitle);
+    }
     const release = releaseForEpisode?.(displayedEpisode);
     hints.current = {
       ...(safeSubtitleLabel(release, 96) ? { release } : {}),
@@ -966,6 +982,11 @@ export function SubtitleManager({
                   查找
                 </Button>
               </form>
+              {!series && !viaHost && <label className="m2-sub-review">
+                <input type="checkbox" checked={aiReview} disabled={!!busy || remaining > 0}
+                  onChange={event => setAiReview(event.target.checked)} />
+                <span>查找时用 AI 复核片名<small>向已配置的模型发送片名、年份和候选标题，可能产生费用。</small></span>
+              </label>}
               {stage === "looking" && (
                 <p className="m2-sub-wait" role="status">
                   {viaHost ? "主机正在找这一集的字幕…" : "正在查找匹配的字幕…"}
@@ -1020,11 +1041,11 @@ export function SubtitleManager({
               <div className="m2-sub-results-head">
                 <small role="status">
                   {remaining ? `已找到 ${matches.length} 份，${remaining === 1 ? "另一来源" : "其他来源"}仍在查找…` : matches.length
-                    ? `找到 ${matches.length} 份${series && targetCode ? ` · ${targetCode}` : ""}`
+                    ? otherCount && !showOther ? `显示 ${shown.length} 份，共 ${matches.length} 份` : `找到 ${matches.length} 份${series && targetCode ? ` · ${targetCode}` : ""}`
                     : "没有找到匹配的字幕，试试影片原名。"}
                 </small>
                 <div className="flex items-center gap-3">
-                  {!matches.length && originalTitle && originalTitle !== query && (
+                  {!shown.length && originalTitle && originalTitle !== query && (
                     <button
                       type="button"
                       className="m2-sub-textbtn"
@@ -1043,8 +1064,13 @@ export function SubtitleManager({
                   </button>
                 </div>
               </div>
+              {otherCount > 0 && <button type="button" className="m2-sub-textbtn m2-sub-other"
+                aria-expanded={showOther} onClick={() => setShowOther(!showOther)}>
+                {showOther ? "收起" : "展开"}疑似其他电影（{otherCount}）
+              </button>}
+              {!shown.length && otherCount > 0 && !remaining && <p className="m2-sub-status">没有明显匹配的字幕。可展开核对，或换用原片名查找。</p>}
               <div className="m2-sub-list">
-              {matches.map((candidate) => {
+              {shown.map((candidate) => {
                 const key = candidateKey(candidate);
                 const expanded = versions?.key === key ? versions.items : null;
                 const format = candidate.format ?? subtitleFormat(candidate.title);
@@ -1057,7 +1083,7 @@ export function SubtitleManager({
                 const label = pack ? `${summary || candidate.lang || "字幕"} 合集` :
                   [candidate.lang || "外挂字幕", format && format !== "zip" && format.toUpperCase()].filter(Boolean).join(" · ");
                 const secondary = [sourceLabels[candidate.source ?? "assrt"], count && `${count} 个版本`,
-                  candidate.title !== candidate.lang && candidate.title !== query && candidate.title !== title && candidate.title,
+                  candidate.title !== candidate.movieLabel && candidate.title !== candidate.lang && candidate.title !== query && candidate.title !== title && candidate.title,
                   candidate.matched && "与当前片源匹配"].filter(Boolean).join(" · ");
                 return (
                   <div key={key}>
@@ -1066,7 +1092,11 @@ export function SubtitleManager({
                         {format ? format.toUpperCase() : <Captions size={17} />}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <b>{label}</b>
+                        <b>{candidate.movieLabel || label}</b>
+                        {candidate.movieLabel && <small className="m2-sub-verdict" data-match={candidate.filmMatch}>
+                          {candidate.aiReviewed ? "AI · " : ""}{candidate.filmMatch === "likely" ? (candidate.aiReviewed ? "可能匹配" : "片名年份相符") :
+                            candidate.filmMatch === "different" ? "疑似其他电影" : "待核对"} · {label}
+                        </small>}
                         <small title={secondary}>{secondary}</small>
                       </div>
                       <div className="m2-sub-pick">

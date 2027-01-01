@@ -821,3 +821,37 @@ it("P1 replays HTTP 200 for completed multi-episode receipts without selectedId 
   expect(errJson).toMatchObject({ ok: false, code: "quota" });
   expect(errJson.pending).toBeUndefined();
 }, 10000);
+
+it("keeps film titles alongside release labels and folds a different year without leaking tokens", async () => {
+  test = await managedFixture();
+  const local = test.device();
+  active = local.repo;
+  await local.repo.setSetting("assrt_token", "test-token");
+  await local.repo.setSetting("subdl_api_key", "second-token");
+  const source = vi.fn<typeof fetch>(async input => String(input).includes("api.assrt.net")
+    ? Response.json({ status: 0, sub: { subs: [
+      { id: 1, native_name: "浪潮", videoname: "Die.Welle.2008.FRA.BluRay.720p.x264-CMCT", release_site: "个人" },
+      { id: 2, native_name: "浪潮 中英字幕", videoname: "Waves.2019.1080p.WEB-DL" },
+      { id: 3, native_name: "La Ola 2025/一种浪潮", videoname: "La Ola (2025) [720p] [WEBRip]" },
+      { fileid: "4", video_chinese_name: "禁忌的游戏 (1952)", m_subtype: "VobSub" },
+      { id: 5, native_name: "待确认", videoname: "R3" },
+    ] } })
+    : Response.json({ status: true, subtitles: [{ url: "/subtitle/123.zip?api_key=second-token",
+      release_name: "Die.Welle.AKA.The.Wave.2008.BluRay.720p.MNHD-FRDS" }] }));
+  vi.stubGlobal("fetch", source);
+  const params = new URLSearchParams({ q: "浪潮", filmTitle: "浪潮", originalTitle: "Die Welle",
+    filmYear: "2008", mediaType: "movie", tmdbId: "7735" });
+  const res = await search(new NextRequest(url + "/assrt?" + params, { headers }));
+  const data = await res.json();
+  expect(data.candidates).toHaveLength(6);
+  expect(data.candidates).toEqual(expect.arrayContaining([
+    expect.objectContaining({ id: 1, movieLabel: expect.stringContaining("Die Welle 2008"), filmMatch: "likely" }),
+    expect.objectContaining({ id: 2, movieLabel: expect.stringContaining("Waves 2019"), filmMatch: "different" }),
+    expect.objectContaining({ id: 3, filmMatch: "different" }),
+    expect.objectContaining({ id: 4, filmMatch: "different" }),
+    expect.objectContaining({ id: 5, filmMatch: "unknown" }),
+    expect.objectContaining({ source: "subdl", filmMatch: "likely" }),
+  ]));
+  expect(JSON.stringify(data)).not.toMatch(/second-token|test-token|api_key|aiReviewed/);
+  expect(source).toHaveBeenCalledTimes(2);
+});
