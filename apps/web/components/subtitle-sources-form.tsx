@@ -12,9 +12,9 @@ import { Button } from "./ui/button";
 
 const services = {
   assrt: { label: "assrt Token", url: "https://secure.assrt.net/user/register.xml", site: "assrt.net",
-    hint: "自动查找中文字幕，六个网盘都可使用。", save: saveAssrtTokenAction, clear: clearAssrtTokenAction },
+    hint: "用于手动搜索中文字幕，获取视频时不会自动搜索。", save: saveAssrtTokenAction, clear: clearAssrtTokenAction },
   subdl: { label: "SubDL API Key", url: "https://subdl.com/panel/api", site: "SubDL",
-    hint: "按 TMDB 编号匹配字幕，可与射手网同时使用。", save: saveSubdlApiKeyAction, clear: clearSubdlApiKeyAction },
+    hint: "手动搜索时按 TMDB 编号匹配字幕，获取视频时不会自动搜索。", save: saveSubdlApiKeyAction, clear: clearSubdlApiKeyAction },
   tmdb: { label: "TMDB API Read Token", url: "https://www.themoviedb.org/settings/api", site: "TMDB",
     hint: "使用自己的 Token 直接获取海报、剧照与排期。", save: saveTmdbApiKeyAction, clear: clearTmdbApiKeyAction },
 };

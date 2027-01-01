@@ -13,6 +13,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { requestSeriesAction, requestTrackingAction } from "../app/actions";
 import type { DualSearchExternalItem, DualSearchResponse } from "../app/api/search/route";
 import { ACTIVITY_CHANGE_EVENT } from "../lib/activity-observation";
+import { searchHistory } from "../app/search-history";
+import { ACTIVITY_REFRESH_EVENT } from "../lib/activity-poll";
 import { DualSearchModal } from "./dual-search-modal";
 
 const searchState = {
@@ -24,6 +26,7 @@ const searchState = {
   showToast: vi.fn(),
 };
 vi.mock("./cinema-overlay-context", () => ({ useCinemaOverlay: () => searchState }));
+vi.mock("../app/search-history", () => ({ searchHistory: vi.fn(async () => []) }));
 vi.mock("../app/actions", () => ({ requestSeriesAction: vi.fn(), requestTrackingAction: vi.fn() }));
 vi.mock("../lib/demo-mode", () => ({ isDemoModeClient: () => false }));
 vi.mock("../lib/demo-session", () => ({ recordDemoAcquisition: vi.fn() }));
@@ -186,6 +189,21 @@ describe("DualSearchModal", () => {
     effects = [];
     vi.unstubAllGlobals();
     vi.useRealTimers();
+  });
+
+  it("records only submitted searches and marks a matching acquisition from details", async () => {
+    fetchSearch.mockResolvedValueOnce(response());
+    await openSearch();
+    typeQuery(" 沙丘 ");
+    expect(searchHistory).toHaveBeenCalledTimes(1);
+    expect(searchHistory).toHaveBeenCalledWith({ kind: "list" });
+    pressKey("Enter");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(searchHistory).toHaveBeenCalledWith({ kind: "search", query: "沙丘" });
+    window.dispatchEvent(new CustomEvent(ACTIVITY_REFRESH_EVENT, { detail: { requestKey: "movie:1" } }));
+    expect(searchHistory).toHaveBeenCalledTimes(2);
+    window.dispatchEvent(new CustomEvent(ACTIVITY_REFRESH_EVENT, { detail: { requestKey: dune.id } }));
+    expect(searchHistory).toHaveBeenLastCalledWith({ kind: "select", query: "沙丘" });
   });
 
   it("stays idle while typing or composing and submits only on Enter or the search button", async () => {

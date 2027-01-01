@@ -216,7 +216,9 @@ async function replay(scenario: "embedded" | "existing" | "replace" | "reuse" | 
         rejectedStore: { list: async () => [], add: async () => {} },
       },
     } : { targetMovieDirectoryId: "movie" }),
-    ...(scenario === "unconfigured" ? {} : { assrtToken: "fake" }),
+    ...(scenario === "unconfigured" ? {} : { subtitleConfig: {
+      connectors: [{ baseUrl: "http://127.0.0.1:7878/connector", connectorId: "fixture", configRev: 1 }],
+    } }),
     ...(scenario === "declined" ? { selectionPreference: "不要另外下载字幕" } : {}),
     originCountries: ["US"], localSubtitlePort: port, assrtProvider: { search, detail },
   });

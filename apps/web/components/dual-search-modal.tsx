@@ -1,7 +1,10 @@
 "use client";
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { Film, Loader2, Search, X } from "lucide-react";
+import { searchHistory } from "../app/search-history";
+import type { HistoryEntry } from "../lib/search-history";
+import { ACTIVITY_REFRESH_EVENT } from "../lib/activity-poll";
+import { History, Film, Loader2, Search, X } from "lucide-react";
 import type { DualSearchExternalItem, DualSearchResponse, SearchItemStatus } from "../app/api/search/route";
 import { requestSeriesAction, requestTrackingAction } from "../app/actions";
 import { isDemoModeClient } from "../lib/demo-mode";
@@ -23,6 +26,8 @@ export function DualSearchModal({ storageId }: { storageId?: string | undefined 
   const { mediaTarget, searchOpen, searchInitialQuery, closeSearch, openMediaSheet, refreshActivity, showToast } =
     useCinemaOverlay();
 
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [unselected, setUnselected] = useState(false);
   const [query, setQuery] = useState("");
   const [pendingQuery, setPendingQuery] = useState<string | null>(null);
   const [data, setData] = useState(EMPTY_SEARCH);
@@ -50,9 +55,16 @@ export function DualSearchModal({ storageId }: { storageId?: string | undefined 
     setSelectedIndex(0);
   }, []);
 
+  const saveHistory = (term: string, selected = false) => {
+    if (isDemoModeClient()) return;
+    void searchHistory({ kind: selected ? "select" : "search", query: term })
+      .then(setHistory).catch(() => showToast("搜索历史保存失败"));
+  };
+
   const runSearch = async (trimmed: string) => {
     if (!trimmed || activeSearchRef.current?.query === trimmed) return;
     activeSearchRef.current?.controller.abort();
+    saveHistory(trimmed);
     const ctrl = new AbortController();
     activeSearchRef.current = { query: trimmed, controller: ctrl };
     loadingRef.current = true;
@@ -100,9 +112,16 @@ export function DualSearchModal({ storageId }: { storageId?: string | undefined 
 
   useEffect(() => {
     resetSearch();
+    setUnselected(false);
+    setHistory([]);
+    let closed = false;
+    if (searchOpen && !isDemoModeClient()) {
+      void searchHistory({ kind: "list" }).then(rows => { if (!closed) setHistory(rows); })
+        .catch(() => showToast("搜索历史读取失败"));
+    }
     // A legacy ?q= deep link is a draft, just like text the user typed.
     setQuery(searchOpen ? searchInitialQuery.trim() : "");
-    return () => activeSearchRef.current?.controller.abort();
+    return () => { closed = true; activeSearchRef.current?.controller.abort(); };
   }, [searchOpen, searchInitialQuery, storageId, resetSearch]);
 
   const trimmed = query.trim();
@@ -121,8 +140,17 @@ export function DualSearchModal({ storageId }: { storageId?: string | undefined 
         .map(item => item.id);
       if (keys.length) setChangedKeys(prev => new Set([...prev, ...keys]));
     };
+    const onRequest = (event: Event) => {
+      const key = (event as CustomEvent).detail?.requestKey;
+      const result = dataRef.current;
+      if (key && result.external.some(item => item.id === key)) saveHistory(result.query, true);
+    };
+    window.addEventListener(ACTIVITY_REFRESH_EVENT, onRequest);
     window.addEventListener(ACTIVITY_CHANGE_EVENT, onChange);
-    return () => window.removeEventListener(ACTIVITY_CHANGE_EVENT, onChange);
+    return () => {
+      window.removeEventListener(ACTIVITY_REFRESH_EVENT, onRequest);
+      window.removeEventListener(ACTIVITY_CHANGE_EVENT, onChange);
+    };
   }, [searchOpen]);
 
   useEffect(() => {
@@ -287,6 +315,32 @@ export function DualSearchModal({ storageId }: { storageId?: string | undefined 
         </div>
 
         <div ref={resultsRef} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-2 [scrollbar-width:none]">
+          {!trimmed && history.length > 0 ? (
+            <section aria-label="搜索历史" className="px-1 pb-1 text-sm text-ink">
+              <div className="flex items-center gap-3 px-3 py-2 text-xs text-ink-2">
+                <strong className="mr-auto">搜索历史</strong>
+                <button type="button" aria-pressed={unselected} className="cursor-pointer rounded-full px-3 py-1.5 aria-pressed:bg-accent aria-pressed:text-accent-ink"
+                  onClick={() => setUnselected(value => !value)}>仅看未选取</button>
+                <button type="button" className="cursor-pointer" onClick={() => {
+                  if (window.confirm("清空全部搜索历史？")) void searchHistory({ kind: "clear" }).then(setHistory).catch(() => showToast("清空失败"));
+                }}>清空</button>
+              </div>
+              {unselected && history.every(row => row.selected) ? <p className="py-6 text-center text-ink-2">没有未选取的搜索</p> : null}
+              {history.filter(row => !unselected || !row.selected).map(row => (
+                <div key={row.query} className="flex items-center rounded-xl hover:bg-[var(--m2-paper-2)]">
+                  <button type="button" className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 px-3 py-3 text-left"
+                    onClick={() => { setQuery(row.query); void runSearch(row.query); inputRef.current?.focus(); }}>
+                    <History size={15} className="shrink-0 text-ink-2" />
+                    <span className="flex-1 truncate">{row.query}</span>
+                    <span className="shrink-0 text-xs text-ink-2">{row.selected ? "已选取" : "未选取"}</span>
+                    <time className="hidden text-xs text-ink-2 sm:block">{new Date(row.at).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}</time>
+                  </button>
+                  <button type="button" aria-label={`删除搜索记录 ${row.query}`} className="cursor-pointer p-3 text-ink-2"
+                    onClick={() => void searchHistory({ kind: "remove", query: row.query }).then(setHistory).catch(() => showToast("删除失败"))}><X size={14} /></button>
+                </div>
+              ))}
+            </section>
+          ) : null}
           {providerError ? (
             <div className="mx-3 my-2 rounded-[12px] border border-[var(--m2-rule-subtle)] bg-[var(--m2-paper)] px-4 py-3 text-xs text-[var(--m2-warn)]">
               {localCount ? "暂时无法搜索片库外的作品，已显示片库结果。" : `元数据搜索暂时不可用：${providerError}`}
@@ -372,7 +426,7 @@ export function DualSearchModal({ storageId }: { storageId?: string | undefined 
                 );
               })}
             </div>
-          ) : !providerError ? (
+          ) : !providerError && (trimmed || !history.length) ? (
             <div className="px-3 py-7 text-center text-sm text-ink-2" role="status">
               {!trimmed
                 ? "同时搜索片库和 TMDB"

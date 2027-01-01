@@ -83,13 +83,14 @@ async function runWithGates(gates: {
     storageProvider: gates.storageProvider,
     ...(gates.assrtToken === undefined ? {} : { assrtToken: gates.assrtToken }),
     ...(gates.withLocalPort ? { localSubtitlePort: noopLocalSubtitlePort() } : {}),
+    subtitleConfig: { assrtToken: gates.assrtToken, subdlApiKey: "fake-subdl" },
     assrtProvider,
   });
   return state.searchCalls;
 }
 
 describe("runAcquisitionV2 subtitle pre-warming gates (local persistent volume â€” all 6 drives)", () => {
-  it("pre-warms on 115, Quark, UC, Tianyi, 123, and GuangYa when assrtToken + non-CN + localSubtitlePort are present", async () => {
+  it("skips both built-in providers on every drive even with credentials and a landing port", async () => {
     for (const provider of ["pan115", "quark", "uc", "tianyi", "pan123", "guangya"]) {
       expect(
         await runWithGates({
@@ -98,7 +99,7 @@ describe("runAcquisitionV2 subtitle pre-warming gates (local persistent volume â
           assrtToken: "fake-token",
           withLocalPort: true,
         }),
-      ).toBe(1);
+      ).toBe(0);
     }
   });
 

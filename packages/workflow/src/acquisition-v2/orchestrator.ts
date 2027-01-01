@@ -107,16 +107,10 @@ export interface RunAcquisitionV2Request {
    *  and records newly-proven-dead links from failed transfers (#15). */
   deadLinkStore?: DeadLinkStore;
   repairBlocked?: ReadonlySet<string>;
-  /** assrt token (Settings → 字幕来源). When set AND origin is non-CN AND a
-   *  localSubtitlePort is configured, the orchestrator pre-warms a subtitle
-   *  snapshot and the agent gets viewSubtitleSnapshot/transferSubtitle tools
-   *  across ALL 6 drives (zero cloud drive API calls). Undefined/empty = no
-   *  subtitle flow (the agent never sees those tools). */
+  /** Legacy input, ignored during acquisition. Built-in providers are manual only. */
   assrtToken?: string;
-  /** Multi-source subtitle config (assrt.net + SubDL). */
   subtitleConfig?: SubtitleProviderConfig;
-  /** Injectable subtitle provider (tests pass a spy). When absent, the orchestrator
-   *  builds a provider from subtitleConfig / assrtToken. */
+  /** Test override for the connector path. */
   assrtProvider?: AssrtProviderPort;
   /** Local persistent-volume subtitle landing port (shared across all 6 drives). */
   localSubtitlePort?: LocalSubtitleLandingPort;
@@ -656,10 +650,11 @@ export async function runAcquisitionV2(request: RunAcquisitionV2Request): Promis
   // with zero cloud drive API calls or offline quota consumption.
   const origins = request.originCountries ?? [];
   const effectiveSubtitleConfig: SubtitleProviderConfig = {
-    ...(request.subtitleConfig ?? {}),
+    // Allow only independent connectors here. Manual subtitle search uses the full config.
+    ...(request.subtitleConfig?.connectors ? { connectors: request.subtitleConfig.connectors } : {}),
+    ...(request.subtitleConfig?.signal ? { signal: request.subtitleConfig.signal } : {}),
     deriveConnectorMediaContext: false,
     ...(single && single.seasonNumber === season && single.episodeNumber > 0 ? { episodeNumber: single.episodeNumber } : {}),
-    ...(request.assrtToken?.trim() ? { assrtToken: request.assrtToken.trim() } : {}),
     ...(request.target.tmdbId ? { tmdbId: request.target.tmdbId } : {}),
     ...(request.target.kind === "tv" && request.target.seasons.length === 1 && request.target.seasons[0]
       ? { seasonNumber: request.target.seasons[0] }
