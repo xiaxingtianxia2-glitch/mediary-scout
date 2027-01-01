@@ -22,6 +22,7 @@ type Run = (executable: string, args: string[], signal?: AbortSignal) => Promise
 const runMac: Run = (file, args, signal) =>
   promisify(execFile)(file, args, { timeout: 120_000, maxBuffer: 2 * 1024 ** 2, ...(signal ? { signal } : {}) });
 interface UpdateRuntime {
+  notifyOnly?: boolean;
   platform: NodeJS.Platform;
   isPackaged: boolean;
   execPath: string;
@@ -366,6 +367,7 @@ export class DesktopUpdater {
     }
     const download = platformDownload(r.platform, release);
     const info = { tag: release.tag, download, canRestartToUpdate: false };
+    if (r.notifyOnly) return this.manualPreference(info, release);
     const target = r.platform === "darwin" && writableApp(r.execPath);
     if (!target) {
       if (previous) {

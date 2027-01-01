@@ -158,3 +158,8 @@ export function shouldCheckForUpdate(input: { now: number; lastCheckedAt: number
   if (input.lastCheckedAt === null) return true;
   return input.now < input.lastCheckedAt || input.now - input.lastCheckedAt >= UPDATE_CHECK_INTERVAL_MS;
 }
+
+// Compare the upstream release date, ignoring only this fork's build counter.
+export function upstreamVersion(version: string): string {
+  return version.replace(/-personal\.\d+$/, "");
+}

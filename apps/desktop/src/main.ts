@@ -46,8 +46,8 @@ import { APP_ID } from "./app-identity.js";
 import { linkTarget, mayOpenExternal, openCinemaHost } from "./external-links.js";
 import { attachPlaybackAuthority, isLocalPlaybackUrl } from "./playback-cutoff.js";
 import { attachProtectedKeys } from "./sync-keys.js";
-import { decideUpdateNotice, shouldCheckForUpdate, type LatestRelease } from "./update-check.js";
-import { DesktopUpdater, platformDownload, removeStage, writableApp } from "./silent-update.js";
+import { upstreamVersion, decideUpdateNotice, shouldCheckForUpdate, type LatestRelease } from "./update-check.js";
+import { DesktopUpdater, removeStage, writableApp } from "./silent-update.js";
 import { bootOkReceiptPath, installPreparedUpdate } from "./update-install.js";
 import {
   FileAudioPreferenceStore,
@@ -932,7 +932,7 @@ function handleTrayClick(id: TrayItem["id"]): void {
     if (updater.state.canRestartToUpdate) {
       void applyDesktopUpdate();
     } else if (offeredUpdate && !applyingUpdate) {
-      void shell.openExternal(platformDownload(process.platform, offeredUpdate).url).catch(() => undefined);
+      void shell.openExternal(offeredUpdate.pageUrl).catch(() => undefined);
     }
   } else if (id === "openAtLogin") {
     try {
@@ -980,10 +980,12 @@ async function fetchDesktopRelease(url: string, init: RequestInit) {
 }
 
 function registerUpdateIpcHandlers() {
+  const currentVersion = upstreamVersion(app.getVersion());
   updater = new DesktopUpdater({
     // Personal builds must never install an upstream release.
-    platform: process.platform, isPackaged: false, execPath: process.execPath,
-    currentVersion: app.getVersion(), userData: app.getPath("userData"),
+    notifyOnly: true,
+    platform: process.platform, isPackaged: app.isPackaged, execPath: process.execPath,
+    currentVersion, userData: app.getPath("userData"),
     fetch: fetchDesktopRelease,
   }, state => {
     const contents = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : undefined;
@@ -992,7 +994,7 @@ function registerUpdateIpcHandlers() {
     }
   }, latest => {
     lastUpdateCheckAt = Date.now();
-    const notice = decideUpdateNotice({ latest, currentVersion: app.getVersion(), notifiedTag: readNotifiedTag() });
+    const notice = decideUpdateNotice({ latest, currentVersion, notifiedTag: readNotifiedTag() });
     offeredUpdate = updater.state.reason === "verification" ? null : notice.offer;
     refreshTray();
     if (updater.state.status === "manual" && updater.state.reason !== "verification" && updater.state.download?.file && notice.notify && notice.offer) {
@@ -1050,10 +1052,10 @@ async function applyDesktopUpdate() {
 
 function showUpdateNotification(update: LatestRelease): void {
   if (!Notification.isSupported()) return;
-  updateNotification = new Notification({ title: "巡影有新版本", body: `${update.tag} 已发布，点这里查看和下载。` });
+  updateNotification = new Notification({ title: "巡影有新版本", body: `${update.tag} 已发布，点击查看更新说明。个人版不会自动升级。` });
   updateNotification.on("click", () => {
     if (offeredUpdate?.tag === update.tag && updater.state.status === "manual" && updater.state.download?.file) {
-      void shell.openExternal(updater.state.download.url).catch(() => undefined);
+      void shell.openExternal(update.pageUrl).catch(() => undefined);
     }
   });
   updateNotification.show();

@@ -880,3 +880,15 @@ it("checks autoDownloadUpdates before manifest fetches, cancels in-flight checks
     expect(dmgDownloads).toBe(2);
   }
 });
+
+it("personal builds notify once per check without fetching any installer", async () => {
+  const checked = vi.fn();
+  const fetch = vi.fn(async () => Response.json(r2));
+  const updater = new DesktopUpdater({
+    platform: "win32", notifyOnly: true, isPackaged: true, currentVersion: "2026.1129.0",
+    execPath, userData, fetch,
+  }, () => {}, checked);
+  expect(await updater.check()).toMatchObject({ status: "manual", reason: "preference", canRestartToUpdate: false });
+  expect(checked).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ tag }));
+  expect(fetch).toHaveBeenCalledTimes(1);
+});

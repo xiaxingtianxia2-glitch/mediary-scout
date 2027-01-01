@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  decideUpdateNotice,
+  upstreamVersion, decideUpdateNotice,
   parseLatestRelease,
   PUBLIC_RELEASE_NOTES_PAGE,
   RELEASES_REPO,
@@ -99,4 +99,15 @@ describe("shouldCheckForUpdate", () => {
   it("checks again when the clock went backwards", () => {
     expect(shouldCheckForUpdate({ now: start - 1000, lastCheckedAt: start })).toBe(true);
   });
+});
+
+it("compares personal builds by upstream version and only notifies once per release", () => {
+  const currentVersion = upstreamVersion("2026.1231.0-personal.2");
+  expect(currentVersion).toBe("2026.1231.0");
+  const latest = parseLatestRelease({ tag_name: "v2027.01.02", assets: ["setup.exe", "mac.dmg"].map(name =>
+    asset(name, "https://github.com/fancydirty/mediary-scout/releases/download/v2027.01.02/" + name)) });
+  expect(latest).not.toBeNull();
+  expect(decideUpdateNotice({ currentVersion, latest, notifiedTag: null }).notify).toBe(true);
+  expect(decideUpdateNotice({ currentVersion, latest, notifiedTag: latest!.tag }).notify).toBe(false);
+  expect(decideUpdateNotice({ currentVersion: latest!.version, latest, notifiedTag: null }).notify).toBe(false);
 });
