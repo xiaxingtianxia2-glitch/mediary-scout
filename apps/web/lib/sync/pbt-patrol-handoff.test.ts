@@ -333,3 +333,6 @@ it("R1.02/R1.08 fences every old host write during drain and after a completed h
     expect(writes).toHaveBeenCalledTimes(1);
   } finally { await t.close(); }
 });
+
+// Exercise upstream scheduler behavior independently of the personal build policy.
+vi.mock("../personal-patrol", () => ({ manualOnly: false }));

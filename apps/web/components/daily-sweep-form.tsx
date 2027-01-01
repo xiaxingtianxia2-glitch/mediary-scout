@@ -1,5 +1,6 @@
 "use client";
 
+import { manualOnly } from "../lib/personal-patrol";
 import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { Check, ChevronDown, Clock3, Minus, Plus, Trash2 } from "lucide-react";
 import { saveDailySweepTimesAction } from "../app/actions";
@@ -226,9 +227,11 @@ export function DailySweepForm({ initial, max, initialTime = "00:00", revision =
 
   return <div className="patrol-schedule">
     <div className="setting-heading between">
-      <h2>自动追更</h2>
+      <h2>手动巡检</h2>
       <PatrolNowButton running={status.running} onStatus={updateStatus} onNote={setNote} />
     </div>
+    <p>仅在手动触发时巡检，启动和唤醒时不补跑。</p>
+    {!manualOnly && <>
     <div className="schedule">
       <div className="schedule-meta">
         <div><span>{nextSweepDayLabel(next, now)} · 下次巡检</span><b>{next}</b></div>
@@ -252,6 +255,7 @@ export function DailySweepForm({ initial, max, initialTime = "00:00", revision =
         onClick={() => { setError(""); select(1); }}>早晚各一次</button>}
     </div>
     <p className="schedule-caption">北京时间 · 每天 {times.length} / {limit} 次。开机后把错过的检查合并为一次。</p>
+    </>}
     {note && <p role="status" className="patrol-note">{note}</p>}
     {!entry && preset === undefined && error && <p role="alert" className="notice warn">{error}</p>}
     {undo && undo.revision === current.revision && <p className="patrol-note" role="status">

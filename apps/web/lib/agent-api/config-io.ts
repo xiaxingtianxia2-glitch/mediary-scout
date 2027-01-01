@@ -41,6 +41,7 @@ export interface AgentConfigView {
   qualityPreference: string | undefined;
   selectionPreference: string | undefined;
   preferredLanguage: string | undefined;
+  patrolMode: "manual_only";
   dailySweepTime: string;
   prowlarr: { baseURL: string; apiKey: string | null } | null;
   connectors: StoredConnectorItem[];
@@ -104,6 +105,8 @@ export async function readAgentConfig(accountId: string): Promise<AgentConfigVie
     qualityPreference: quality,
     selectionPreference,
     preferredLanguage: language,
+    // The legacy value is retained for API compatibility and never schedules work.
+    patrolMode: "manual_only",
     dailySweepTime: sweepTimes[0] ?? DEFAULT_DAILY_SWEEP_TIME,
     prowlarr: prowlarr.baseURL
       ? { baseURL: prowlarr.baseURL, apiKey: maskSecret(prowlarr.apiKey) }

@@ -1,3 +1,4 @@
+import { manualOnly } from "./personal-patrol";
 import { isRemoteRequest, publicScope, singleCookie, REMOTE_INGRESS_HEADER, REMEMBER_SECONDS, TEMPORARY_SESSION_SECONDS, type BrowserScope } from "./request-boundary";
 import { DAILY_SWEEP_TIMES_SETTING_KEY, PATROL_CONCURRENCY_SETTING_KEY } from "@media-track/workflow";
 export { DAILY_SWEEP_TIMES_SETTING_KEY, PATROL_CONCURRENCY_SETTING_KEY };
@@ -3286,7 +3287,7 @@ export async function runTmdbEnrichmentWarmIfDue(): Promise<void> {
 type PatrolStartRefusal = "update_in_progress" | "already_running" | "not_primary";
 type ScheduledType3Result = {
   outcomes: Awaited<ReturnType<typeof runScheduledType3Monitoring>>;
-  skipped?: "already_swept_today" | "before_scheduled_time" | PatrolStartRefusal;
+  skipped?: "manual_only" | "already_swept_today" | "before_scheduled_time" | PatrolStartRefusal;
   scheduledFor?: string;
 };
 type PatrolRefused = { started: false; reason: PatrolStartRefusal };
@@ -3366,6 +3367,7 @@ async function checkPatrolSchedule(shared: boolean): Promise<PatrolSchedule | Sc
  *  scheduled slot. Cron and the worker can await the result; Settings only needs
  *  a receipt, so use startManualPatrolInBackground for its request path. */
 export async function runScheduledType3(options?: { force?: boolean }): Promise<ScheduledType3Result> {
+  if (manualOnly && options?.force !== true) return { skipped: "manual_only", outcomes: [] };
   const gate = await checkPatrolAdmission();
   if (!gate.allowed) return { skipped: gate.reason, outcomes: [] };
   if (options?.force) return patrolResult(startPatrolSweep(gate.leaseDeadlineMs));

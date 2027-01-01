@@ -2426,3 +2426,6 @@ describe("fetchTmdbPersonDetails account-scoped TMDB key", () => {
     expect(seenAuth).toEqual([]);
   });
 });
+
+// Exercise upstream scheduler behavior independently of the personal build policy.
+vi.mock("./personal-patrol", () => ({ manualOnly: false }));
