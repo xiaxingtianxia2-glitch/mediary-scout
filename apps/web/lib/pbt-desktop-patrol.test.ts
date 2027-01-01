@@ -2,6 +2,10 @@ import Database from "better-sqlite3";
 import fc from "fast-check";
 import { afterEach, expect, it, vi } from "vitest";
 
+// Personal builds disable unattended patrols. These tests exercise the shared
+// automatic patrol implementation, so opt that policy out for this suite.
+vi.mock("./personal-patrol", () => ({ manualOnly: false }));
+
 let db: Database.Database;
 const monitor = vi.fn(async () => []);
 const calibrate = vi.hoisted(() => vi.fn(async () => ({})));

@@ -428,6 +428,17 @@ export async function deleteAllMuseAttachments(input: {
   const accountId = input.accountId.trim();
   if (!isValidAccountId(accountId)) return 0;
   const rootDir = input.rootDir ?? resolveMuseAttachmentsRootDir();
+  try {
+    const rootInfo = await stat(/*turbopackIgnore: true*/ rootDir);
+    if (!rootInfo.isDirectory()) {
+      const error = new Error("MUSE_ATTACHMENT_ROOT_NOT_DIRECTORY") as NodeJS.ErrnoException;
+      error.code = "ENOTDIR";
+      throw error;
+    }
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw err;
+  }
   const bucketDir = resolveAccountBucketDir(rootDir, accountId);
 
   let entries: string[];

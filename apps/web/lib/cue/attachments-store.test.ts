@@ -28,19 +28,19 @@ const GIF_MAGIC = Buffer.from("GIF89a\x01\x00\x01\x00\x80\x00\x00", "binary");
 describe("attachments-store", () => {
   let rootDir: string;
 
-  it("distinguishes an empty bucket from an inaccessible attachment store when clearing chats", async () => {
-    expect(await deleteAllMuseAttachments({ accountId: "acct_privacy", rootDir })).toBe(0);
-    const file = path.join(rootDir, "blocked");
-    await writeFile(file, "");
-    await expect(deleteAllMuseAttachments({ accountId: "acct_privacy", rootDir: file })).rejects.toMatchObject({ code: "ENOTDIR" });
-  });
-
   beforeEach(async () => {
     rootDir = await mkdtemp(path.join(os.tmpdir(), "muse-att-store-"));
   });
 
   afterEach(async () => {
     await rm(rootDir, { recursive: true, force: true });
+  });
+
+  it("distinguishes an empty bucket from an inaccessible attachment store when clearing chats", async () => {
+    expect(await deleteAllMuseAttachments({ accountId: "acct_privacy", rootDir })).toBe(0);
+    const file = path.join(rootDir, "blocked");
+    await writeFile(file, "");
+    await expect(deleteAllMuseAttachments({ accountId: "acct_privacy", rootDir: file })).rejects.toMatchObject({ code: "ENOTDIR" });
   });
 
   it("resolves rootDir using 3-tier env fallback matching local-subtitles", () => {
@@ -269,7 +269,7 @@ describe("attachments-store", () => {
   });
 
   it("prunes oldest attachments by age, file count, and total byte budget, and clears all on deleteAll", async () => {
-    const baseMs = Date.parse("2026-12-02T00:00:00.000Z");
+    const baseMs = Date.now() - 3 * 86_400_000;
     const ids: string[] = [];
     const payload = Buffer.concat([PNG_MAGIC, Buffer.alloc(1024, 0xaa)]);
 

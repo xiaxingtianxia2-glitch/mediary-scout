@@ -21,6 +21,10 @@ import { TestQueryFields } from "../connector-check";
 import { DailySweepForm, EditTime, PresetTimes, sweepPosition, timelineTime } from "../daily-sweep-form";
 import { SettingsTabs, restoreSettingsPosition, revealSettingsHash } from "../settings-tabs";
 
+// The component contract covered here is the automatic patrol editor. Personal
+// builds hide that editor by policy and keep the manual button available.
+vi.mock("../../lib/personal-patrol", () => ({ manualOnly: false }));
+
 const accountId = "acct_emerald";
 const state = vi.hoisted(() => ({
   repo: null as InMemoryWorkflowRepository | null,

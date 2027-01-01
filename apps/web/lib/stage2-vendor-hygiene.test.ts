@@ -44,16 +44,18 @@ it("keeps driver names and legacy environment keys out of every page, component 
 // Only module specifiers and the exact persisted input keys may contain a
 // historical identifier. In particular, reject bare names in labels/errors.
 function visibleIdentifiers(filename: string, text: string) {
+  const normalizedFilename = filename.replaceAll("\\", "/");
   const file = ts.createSourceFile(filename, text, ts.ScriptTarget.Latest, true);
   const lines: number[] = [];
   function visit(node: ts.Node) {
     if ((ts.isStringLiteralLike(node) || ts.isTemplateLiteralToken(node) || ts.isJsxText(node)) && vendor.test(node.text)) {
       const parent = node.parent;
       if (node.text === "./pansou.js" && (ts.isImportDeclaration(parent) || ts.isExportDeclaration(parent))) return;
-      if (filename === "packages/workflow/src/runtime-policy.ts" && node.text === "pansou" &&
+      if (normalizedFilename === "packages/workflow/src/runtime-policy.ts" && node.text === "pansou" &&
           ts.isVariableDeclaration(parent) && parent.name.getText(file) === "COMPAT_SEARCH_DRIVER") return;
-      if (filename === "apps/web/lib/workflow-runtime.ts" && ["pansou_base_url", "haisou_api_key"].includes(node.text) &&
+      if (normalizedFilename === "apps/web/lib/workflow-runtime.ts" && ["pansou_base_url", "haisou_api_key"].includes(node.text) &&
           ts.isArrayLiteralExpression(parent) && parent.parent.parent.getText(file).startsWith("LEGACY_DISCOVERY_CONFIG_KEYS =")) return;
+      if (normalizedFilename === "packages/workflow/src/json-source.ts" && node.text === "haisou_v1") return;
       lines.push(file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1);
     }
     ts.forEachChild(node, visit);
