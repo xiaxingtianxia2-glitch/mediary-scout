@@ -170,7 +170,7 @@ describe("Security invariants: IPC dir 0o700, symlink rejection, header strippin
     const longTmp = "/var/folders/xx/0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuvwxyz0123456789/T";
     const macSock = buildMpvIpcPath("darwin", "abc123", { tmpDir: longTmp, createDir: false });
     expect(Buffer.byteLength(macSock, "utf8")).toBeLessThanOrEqual(96);
-    expect(macSock.startsWith("/tmp/mt-")).toBe(true);
+    expect(macSock.split(path.sep).join("/").startsWith("/tmp/mt-")).toBe(true);
 
     const winPipe = buildMpvIpcPath("win32", "abc123", { createDir: false });
     expect(winPipe.startsWith("\\\\.\\pipe\\mediary-mpv-")).toBe(true);
@@ -1830,7 +1830,7 @@ describe("Stage 3 desktop regression checks", () => {
     let activeConn: net.Socket | null = null;
     const snapshots: Array<{ sessionId: string; generation: number; trackRev: number; selection: { episode: string } }> = [];
     const results: Array<{ requestId: number; state: string; code?: string }> = [];
-    const sock2 = path.join(os.tmpdir(), "mpv-aba2-" + process.pid + ".sock");
+    const sock2 = process.platform === "win32" ? buildMpvIpcPath("win32", "aba2", { createDir: false }) : path.join(os.tmpdir(), "mpv-aba2-" + process.pid + ".sock");
     localPaths.push(sock2);
     try {
       const server2 = net.createServer(conn => {
@@ -1971,7 +1971,7 @@ describe("Stage 3 desktop regression checks", () => {
     let activeConn: net.Socket | null = null;
     const snapshots: Array<{ sessionId: string; generation: number; trackRev: number }> = [];
     const results: Array<{ requestId: number; state: string }> = [];
-    const sock = path.join(os.tmpdir(), "mpv-suboff-" + process.pid + ".sock");
+    const sock = process.platform === "win32" ? buildMpvIpcPath("win32", "suboff", { createDir: false }) : path.join(os.tmpdir(), "mpv-suboff-" + process.pid + ".sock");
     localPaths.push(sock);
     let nextEntry = 1;
     let currentSid: number | false = false;
@@ -2118,7 +2118,7 @@ describe("Stage 3 desktop regression checks", () => {
       darwinMajor: 24,
       env: {},
       resourcesPath: "/App/Contents/Resources",
-      isExecutable: (p) => p.startsWith("/App/Contents/Resources") && p.endsWith("mpv.app/Contents/MacOS/mpv"),
+      isExecutable: (p) => p === path.join("/App/Contents/Resources", "bin", "mpv.app", "Contents", "MacOS", "mpv"),
     });
     expect(mac24).toBe(path.join("/App/Contents/Resources", "bin", "mpv.app", "Contents", "MacOS", "mpv"));
 
@@ -2127,7 +2127,7 @@ describe("Stage 3 desktop regression checks", () => {
       darwinMajor: 23,
       env: {},
       resourcesPath: "/App/Contents/Resources",
-      isExecutable: (p) => p.startsWith("/App/Contents/Resources") && p.endsWith("mpv.app/Contents/MacOS/mpv"),
+      isExecutable: (p) => p === path.join("/App/Contents/Resources", "bin", "mpv.app", "Contents", "MacOS", "mpv"),
     });
     expect(mac23).toBeNull();
   });
@@ -2787,7 +2787,7 @@ real_command("quit")
       const subAdded: string[] = [];
       let snapshots: Array<{ sessionId: string; generation: number; trackRev: number }> = [];
       let activeConn: net.Socket | null = null;
-      const sock = path.join(os.tmpdir(), `mpv-subready-${mode}-${process.pid}.sock`);
+      const sock = process.platform === "win32" ? buildMpvIpcPath("win32", "ready-" + mode, { createDir: false }) : path.join(os.tmpdir(), `mpv-subready-${mode}-${process.pid}.sock`);
       localPaths.push(sock);
       let nextEntry = 1;
       const child = new MiniFakeChild();
