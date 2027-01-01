@@ -91,6 +91,14 @@ let updateNotification: Notification | null = null;
 const FIRST_UPDATE_CHECK_DELAY_MS = 60_000;
 const UPDATE_TICK_MS = 60 * 60_000;
 
+// Keep migrated data isolated from the original profile for rollback.
+if (app.isPackaged && process.platform === "win32") {
+  const profile = path.join(app.getPath("appData"), "@media-track", "desktop-personal");
+  mkdirSync(profile, { recursive: true });
+  app.setPath("userData", profile);
+  app.setPath("sessionData", profile);
+}
+
 // Single-instance lock: a 2nd launch focuses the existing window instead of
 // spawning a second server (which would fight over the SQLite DB + patrol).
 const gotLock = app.requestSingleInstanceLock();
@@ -973,7 +981,8 @@ async function fetchDesktopRelease(url: string, init: RequestInit) {
 
 function registerUpdateIpcHandlers() {
   updater = new DesktopUpdater({
-    platform: process.platform, isPackaged: app.isPackaged, execPath: process.execPath,
+    // Personal builds must never install an upstream release.
+    platform: process.platform, isPackaged: false, execPath: process.execPath,
     currentVersion: app.getVersion(), userData: app.getPath("userData"),
     fetch: fetchDesktopRelease,
   }, state => {
