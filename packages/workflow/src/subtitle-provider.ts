@@ -1,3 +1,4 @@
+import { fetchAssrt } from "./assrt-transport.js";
 /**
  * assrt.net(伪射手)字幕 API 客户端。免费官方 API,零反爬。两段式:
  *   search(keyword) → sub/search → 候选降维成 {id, title, lang}(agent 只看这些)
@@ -148,7 +149,7 @@ export class AssrtSubtitleProvider {
     for (const entry of subs) {
       if (!isRecord(entry)) continue;
       const id = entry["id"];
-      if (typeof id !== "number") continue;
+      if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) continue;
       const nativeName = str(entry["native_name"]).trim();
       const videoName = str(entry["videoname"]).trim();
       const publicPart = (s: string) => safeSubtitleLabel(s, 512) && !(this.token.length >= 4 && s.includes(this.token)) ? s : "";
@@ -195,7 +196,7 @@ export class AssrtSubtitleProvider {
         ...(uploadTime ? { uploadTime } : {}),
       });
     }
-    if (out.length !== subs.length) onIncomplete?.("source_failed", "assrt", "invalid_response");
+    if (out.length !== subs.length) onIncomplete?.("source_failed", "assrt", "missing_id");
     return out;
   }
 
@@ -235,12 +236,7 @@ export class AssrtSubtitleProvider {
 async function defaultAssrtFetchJson(url: string, signal?: AbortSignal): Promise<unknown> {
   const timeoutSignal = AbortSignal.timeout(ASSRT_FETCH_TIMEOUT_MS);
   const combinedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-  const response = await fetch(url, {
-    method: "GET",
-    redirect: "error",
-    headers: { Accept: "application/json" },
-    signal: combinedSignal,
-  });
+  const response = await fetchAssrt(url, combinedSignal);
   if (!response.ok) {
     throw new SubtitleSourceHttpError(response.status);
   }

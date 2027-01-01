@@ -85,7 +85,7 @@ export async function searchSubtitleSources(cfg: SubtitleProviderConfig, keyword
     ["timeout", "查询超时"], ["rate_limited", "请求过于频繁或额度已用完"],
     ["network", "无法连接，请检查网络或代理"], ["reset", "连接被重置，请检查代理或稍后重试"],
     ["dns", "域名解析失败"], ["tls", "安全连接失败"], ["access", "访问被拒绝，请检查凭据或权限"],
-    ["http", "服务返回错误"], ["invalid_response", "返回数据异常"], ["invalid_link", "未返回可用的安全下载链接"],
+    ["http", "服务返回错误"], ["missing_id", "已过滤缺少有效编号的结果"], ["invalid_response", "返回数据异常"], ["invalid_link", "未返回可用的安全下载链接"],
   ]);
   const candidates: AssrtCandidate[] = [];
   const append = async (rows: AssrtCandidate[], pending: number) => {

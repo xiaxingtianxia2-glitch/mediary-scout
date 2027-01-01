@@ -234,6 +234,8 @@ it("keeps empty query, missing source, rate limit, timeout, true empty and parti
   await expectError("字".repeat(201), 400, "invalid_query");
   await expectError("剧集", 400, "unconfigured");
   await local.repo.setSetting("assrt_token", "test-token");
+  // Keep simulated network failures isolated from the real local proxy.
+  for (const key of ["http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY"]) vi.stubEnv(key, "");
   const source = vi.fn<typeof fetch>();
   vi.stubGlobal("fetch", source);
   source.mockResolvedValueOnce(Response.json({ status: 30900 }));
