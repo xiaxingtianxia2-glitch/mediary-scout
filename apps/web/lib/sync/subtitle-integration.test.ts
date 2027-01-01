@@ -250,7 +250,18 @@ it("keeps empty query, missing source, rate limit, timeout, true empty and parti
     : Response.json({}, { status: 429 }));
   const mixed = await lookup();
   expect(mixed.status).toBe(200);
-  expect(await mixed.json()).toMatchObject({ candidates: [{ id: 23 }], warning: expect.any(String) });
+  expect(await mixed.json()).toMatchObject({ candidates: [{ id: 23 }], warning: expect.stringContaining("SubDL") });
+  source.mockImplementation(async input => {
+    if (String(input).includes("api.assrt.net")) throw new TypeError("private-url", { cause: { code: "ECONNRESET" } });
+    return Response.json({ status: true, subtitles: [{ url: "/subtitle/123.zip?api_key=second-token", name: "中文" }] });
+  });
+  const partial = await (await lookup()).json();
+  expect(partial).toMatchObject({ candidates: [{ externalId: "/subtitle/123.zip" }], warning: "射手网：连接被重置，请检查代理或稍后重试" });
+  expect(JSON.stringify(partial)).not.toMatch(/private-url|second-token|api_key/);
+  source.mockImplementation(async () => Response.json({}, { status: 403 }));
+  const failed = await (await lookup()).json();
+  expect(failed.error).toContain("射手网：访问被拒绝");
+  expect(failed.error).toContain("SubDL：访问被拒绝");
 });
 
 it("accepts a standby upload without source credentials but never permits a shared DELETE or arbitrary provider ID", async () => {

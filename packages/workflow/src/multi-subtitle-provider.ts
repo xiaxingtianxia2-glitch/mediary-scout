@@ -92,7 +92,7 @@ export class CompositeSubtitleProvider implements AssrtProviderPort {
     if (this.assrt) tasks.push({ source: "assrt", run: () => this.assrt!.search(keyword, onIncomplete) });
     if (this.subdl) tasks.push({ source: "subdl", run: () => this.subdl!.search(keyword, onIncomplete) });
     for (const connector of this.connectors) {
-      if (connector.supportsCurrentType()) tasks.push({ source: "connector", run: () => connector.search(keyword, onIncomplete), connector });
+      if (connector.supportsCurrentType()) tasks.push({ source: "connector", run: () => connector.search(keyword, issue => onIncomplete?.(issue, "connector")), connector });
     }
     if (tasks.length === 0) { onIncomplete?.(); return []; }
 
@@ -100,7 +100,7 @@ export class CompositeSubtitleProvider implements AssrtProviderPort {
     const seenRouteKeys = new Set<string>();
     const seenIds = new Set<number>();
     const active = new Map(tasks.map(({ run }, i) => [i, run().then(
-      items => ({ i, items }), () => { onIncomplete?.(); return { i, items: [] }; },
+      items => ({ i, items }), () => { onIncomplete?.("source_failed", tasks[i]!.source); return { i, items: [] }; },
     )]));
     // All requests start together. Preserve configured source order unless
     // the caller wants to display results as they become available.

@@ -12,7 +12,22 @@ const ASSRT_BASE_URL = "https://api.assrt.net/v1";
 const ASSRT_FETCH_TIMEOUT_MS = 15000;
 
 export type SubtitleSearchIssue = "timeout" | "rate_limited" | "source_failed";
-export type SubtitleSearchWarning = (issue?: SubtitleSearchIssue) => void;
+export type SubtitleSearchWarning = (issue?: SubtitleSearchIssue, source?: SubtitleCandidateSource, reason?: string) => void;
+
+// Only fixed categories cross the provider boundary. Fetch errors may contain credentials.
+export function subtitleSearchReason(error: unknown): string {
+  if (error instanceof SubtitleSourceHttpError) {
+    if ([401, 403].includes(error.status)) return "access";
+    return "http";
+  }
+  if (error instanceof SyntaxError) return "invalid_response";
+  const cause = error instanceof Error ? error.cause : null;
+  const code = cause && typeof cause === "object" && "code" in cause ? cause.code : undefined;
+  if (code === "ENOTFOUND" || code === "EAI_AGAIN") return "dns";
+  if (code === "ECONNRESET" || code === "UND_ERR_SOCKET") return "reset";
+  if (typeof code === "string" && /TLS|CERT|SSL/.test(code)) return "tls";
+  return "network";
+}
 export class SubtitleSourceHttpError extends Error {
   constructor(readonly status: number) { super("Subtitle source HTTP " + status); }
 }
@@ -113,14 +128,15 @@ export class AssrtSubtitleProvider {
 
   /** Search assrt for a keyword. Returns [] on ANY miss/error (never throws). */
   async search(keyword: string, onIncomplete?: SubtitleSearchWarning): Promise<AssrtCandidate[]> {
-    const failed = (issue: SubtitleSearchIssue = "source_failed") => { onIncomplete?.(issue); return []; };
+    const failed = (issue: SubtitleSearchIssue = "source_failed", reason = "invalid_response") => { onIncomplete?.(issue, "assrt", reason); return []; };
     const url = `${ASSRT_BASE_URL}/sub/search?token=${encodeURIComponent(this.token)}&q=${encodeURIComponent(keyword)}&cnt=15`;
     let body: unknown;
     try {
       body = await this.fetchJson(url);
     } catch (error) {
-      return failed(subtitleSearchIssue(error));
+      return failed(subtitleSearchIssue(error), subtitleSearchReason(error));
     }
+    if (isRecord(body) && body["status"] === 20001) return failed("source_failed", "access");
     if (isRecord(body) && body["status"] === 30900) return failed("rate_limited");
     if (!isRecord(body) || body["status"] !== 0) return failed();
     const sub = body["sub"];
@@ -179,7 +195,7 @@ export class AssrtSubtitleProvider {
         ...(uploadTime ? { uploadTime } : {}),
       });
     }
-    if (out.length !== subs.length) onIncomplete?.();
+    if (out.length !== subs.length) onIncomplete?.("source_failed", "assrt", "invalid_response");
     return out;
   }
 

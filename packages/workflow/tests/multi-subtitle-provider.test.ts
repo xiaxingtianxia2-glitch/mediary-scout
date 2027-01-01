@@ -45,7 +45,7 @@ describe("SubdlSubtitleProvider", () => {
 
     const files = await provider.detail(candidates[0]!.id);
     expect(files).toEqual([
-      { filename: "12345-67890.zip", url: "https://dl.subdl.com/subtitle/12345-67890.zip" },
+      { filename: "12345-67890.zip", url: "https://dl.subdl.com/subtitle/12345-67890.zip?api_key=subdl-test-key" },
     ]);
 
     expect(sanitizeSubdlExternalPath("/subtitle/ok.zip")).toBe("/subtitle/ok.zip");
@@ -130,7 +130,7 @@ describe("CompositeSubtitleProvider", () => {
     const subdlItem = results[0]!;
     expect(composite.resolveCandidateSource(subdlItem.id)).toBe("subdl");
     expect(await composite.detail(subdlItem.id)).toEqual([
-      { filename: "inter.zip", url: "https://dl.subdl.com/subtitle/inter.zip" },
+      { filename: "inter.zip", url: "https://dl.subdl.com/subtitle/inter.zip?api_key=k" },
     ]);
 
     // Uncached synthetic Xunlei / SubDL IDs must never fall through to assrt.net
@@ -148,4 +148,25 @@ describe("CompositeSubtitleProvider", () => {
     expect(await coldComposite.detail(2_000_000_123)).toEqual([]);
     expect(assrtCalled).toBe(false);
   });
+});
+
+it("strips SubDL API parameters before caching or presenting candidates and uses only the configured key", async () => {
+  const path = "/subtitle/93344-1829527.zip";
+  const provider = new SubdlSubtitleProvider({ apiKey: "local-key", fetchJson: async () => ({
+    status: true, subtitles: [path, path + "?api_key=remote-key", "https://dl.subdl.com" + path + "?api_key=second"].map(url => ({ url })),
+  }) });
+  const results = await provider.search("浪潮");
+  expect(results).toHaveLength(1);
+  expect(results[0]?.externalId).toBe(path);
+  expect(JSON.stringify(results)).not.toContain("key");
+  expect(sanitizeSubdlExternalPath(path + "?api_key=remote-key")).toBe(path);
+  expect(sanitizeSubdlExternalPath("https://dl.subdl.com" + path + "?api_key=remote-key")).toBe(path);
+  expect(await provider.detailByExternalId(path)).toEqual([{ filename: "93344-1829527.zip", url: "https://dl.subdl.com" + path + "?api_key=local-key" }]);
+  expect(await provider.detailByExternalId(path + "?api_key=injected")).toEqual([]);
+  for (const bad of ["?next=evil", "?api_key=a&api_key=b", "?api_key=a#frag", "?api_key=a&next=x", "?api_key="]) {
+    expect(sanitizeSubdlExternalPath(path + bad)).toBeNull();
+  }
+  for (const bad of ["https://evil.test", "https://user@dl.subdl.com", "https://dl.subdl.com/../x", "//dl.subdl.com"]) {
+    expect(sanitizeSubdlExternalPath(bad + path + "?api_key=x")).toBeNull();
+  }
 });

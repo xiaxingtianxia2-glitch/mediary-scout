@@ -95,7 +95,7 @@ export async function GET(request: NextRequest) {
   return subtitleSearchResponse(stream, signal, async (bound, progress) => {
     try {
       const seen: AssrtCandidate[] = [];
-      const { candidates, issue } = await searchSubtitleSources({
+      const { candidates, issue, detail } = await searchSubtitleSources({
         ...cfg, ...(tmdbId ? { tmdbId } : {}), ...(mediaType ? { mediaType } : {}),
         ...(seasonNumber !== null ? { seasonNumber } : {}), ...(episodeNumber ? { episodeNumber } : {}),
       }, keyword, bound, hints, progress ? (batch, pending) => {
@@ -103,8 +103,8 @@ export async function GET(request: NextRequest) {
         progress({ candidates: present(seen), pending });
       } : undefined);
       if (bound.aborted) return subtitleError("partition_changed");
-      if (issue && !candidates.length) return subtitleError(issue);
-      return NextResponse.json({ candidates: present(candidates), capabilities, ...(issue ? { warning: "部分字幕来源未能完成查询。" } : {}) },
+      if (issue && !candidates.length) return subtitleError(issue, undefined, detail);
+      return NextResponse.json({ candidates: present(candidates), capabilities, ...(issue ? { warning: detail || "部分字幕来源未能完成查询。" } : {}) },
         { headers: SUBTITLE_NO_STORE });
     } catch (error) {
       if (bound.aborted) return subtitleError("partition_changed");

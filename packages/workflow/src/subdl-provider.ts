@@ -1,4 +1,4 @@
-import { subtitleSearchIssue, SubtitleSourceHttpError, type SubtitleSearchIssue, type SubtitleSearchWarning } from "./subtitle-provider.js";
+import { subtitleSearchReason, subtitleSearchIssue, SubtitleSourceHttpError, type SubtitleSearchIssue, type SubtitleSearchWarning } from "./subtitle-provider.js";
 /**
  * SubDL official free REST API subtitle client (`https://api.subdl.com/api/v1/subtitles`).
  * - Official API, zero CAPTCHA, supports precise `tmdb_id` + `languages=ZH` matching.
@@ -40,12 +40,18 @@ function stableSubdlSyntheticId(externalPath: string): number {
 }
 
 export function sanitizeSubdlExternalPath(rawPath: string): string | null {
-  let candidate = rawPath.trim();
+  // Store only the canonical path. Never include a provider credential in
+  // candidate IDs, sync messages, UI results or filenames.
+  if (rawPath.length > 1024 || /[\s#\\\u0000-\u001f\u007f]/.test(rawPath)) return null;
+  const [path, ...query] = rawPath.split("?");
+  if (query.length && (query.length !== 1 || !/^api_key=(?:[A-Za-z0-9._~-]|%[0-9A-Fa-f]{2}){1,512}$/.test(query[0]!))) return null;
+  let candidate = path!;
+  if (candidate.includes("\\") || candidate.includes("..") || candidate.includes("%") || candidate.includes("/./")) return null;
   if (!candidate || candidate.length > 320) return null;
   if (/^https:\/\//i.test(candidate)) {
     try {
       const parsed = new URL(candidate);
-      if (parsed.origin !== SUBDL_DOWNLOAD_BASE || parsed.search || parsed.hash) {
+      if (parsed.username || parsed.password || parsed.origin !== SUBDL_DOWNLOAD_BASE || parsed.search || parsed.hash) {
         return null;
       }
       candidate = parsed.pathname;
@@ -130,8 +136,8 @@ export class SubdlSubtitleProvider implements AssrtProviderPort {
     params: URLSearchParams,
     onIncomplete?: SubtitleSearchWarning,
   ): Promise<{ candidates: AssrtCandidate[]; rateLimited: boolean }> {
-    const failed = (issue: SubtitleSearchIssue = "source_failed") => {
-      onIncomplete?.(issue);
+    const failed = (issue: SubtitleSearchIssue = "source_failed", reason = "invalid_response") => {
+      onIncomplete?.(issue, "subdl", reason);
       return { candidates: [] as AssrtCandidate[], rateLimited: issue === "rate_limited" };
     };
     const url = `${SUBDL_API_BASE}?${params.toString()}`;
@@ -139,7 +145,7 @@ export class SubdlSubtitleProvider implements AssrtProviderPort {
     try {
       body = await this.fetchJson(url);
     } catch (error) {
-      return failed(subtitleSearchIssue(error));
+      return failed(subtitleSearchIssue(error), subtitleSearchReason(error));
     }
     if (!isRecord(body) || body["status"] !== true) return failed();
     const subs = body["subtitles"];
@@ -177,7 +183,7 @@ export class SubdlSubtitleProvider implements AssrtProviderPort {
       });
       if (out.length >= 15) break;
     }
-    if (!out.length && subs.length) onIncomplete?.();
+    if (!out.length && subs.length) onIncomplete?.("source_failed", "subdl", "invalid_link");
     return { candidates: out, rateLimited: false };
   }
 
@@ -220,16 +226,22 @@ export class SubdlSubtitleProvider implements AssrtProviderPort {
     return (await this.queryApi(kwParams, onIncomplete)).candidates;
   }
 
+  private downloadUrl(path: string): string {
+    const url = new URL(path, SUBDL_DOWNLOAD_BASE);
+    url.searchParams.set("api_key", this.apiKey);
+    return url.href;
+  }
+
   async detailByExternalId(externalPath: string): Promise<AssrtSubtitleFile[]> {
     const safePath = sanitizeSubdlExternalPath(externalPath);
-    if (!safePath) return [];
-    return [{ filename: inferSubdlFilename(safePath), url: `${SUBDL_DOWNLOAD_BASE}${safePath}` }];
+    if (!safePath || externalPath.includes("?") || !this.apiKey) return [];
+    return [{ filename: inferSubdlFilename(safePath), url: this.downloadUrl(safePath) }];
   }
 
   async detail(id: number): Promise<AssrtSubtitleFile[]> {
     const cached = this.pathById.get(id);
     if (!cached) return [];
-    return [{ filename: cached.filename, url: `${SUBDL_DOWNLOAD_BASE}${cached.path}` }];
+    return [{ filename: cached.filename, url: this.downloadUrl(cached.path) }];
   }
 }
 

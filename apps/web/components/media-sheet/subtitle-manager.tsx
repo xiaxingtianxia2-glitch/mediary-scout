@@ -926,7 +926,7 @@ export function SubtitleManager({
                 <h4>{viaHost ? "由主机查找" : "在线查找"}</h4>
                 <span className="m2-sub-state-ok">
                   <span className="m2-sub-dot" aria-hidden="true" />
-                  {viaHost ? "主机在线" : "来源可用"}
+                  {viaHost ? "主机在线" : "已配置来源"}
                 </span>
               </div>
               <form

@@ -53,12 +53,12 @@ export const subtitleMessages = {
   partition_changed: "影院身份已变化，请重新打开详情。",
 } satisfies Record<SubtitleFailure | "empty_query" | "invalid_query" | "too_large" | "invalid_target" | "offline" | "unsupported" | "restricted" | "partition_changed" | "session_full" | "busy", string>;
 
-export function subtitleError(code: keyof typeof subtitleMessages, status?: number) {
+export function subtitleError(code: keyof typeof subtitleMessages, status?: number, detail?: string) {
   const codes: Partial<Record<typeof code, number>> = {
     too_large: 413, timeout: 504, rate_limited: 429, source_failed: 502, candidate_expired: 410, invalid_file: 422, quota: 507,
     session_full: 507, busy: 503, not_in_library: 404, unavailable: 503, offline: 503, unsupported: 409, restricted: 403, partition_changed: 403,
   };
-  return Response.json({ ok: false, code, error: subtitleMessages[code] },
+  return Response.json({ ok: false, code, error: detail || subtitleMessages[code] },
     { status: status ?? codes[code] ?? 400, headers: { "Cache-Control": "private, no-store" } });
 }
 
@@ -78,8 +78,15 @@ export async function searchSubtitleSources(cfg: SubtitleProviderConfig, keyword
   hints: SubtitleHints = {}, onBatch?: SubtitleBatch) {
   const timer = AbortSignal.timeout(15_000);
   const provider = createSubtitleProviderFromConfig({ ...cfg, signal: AbortSignal.any([signal, timer]) });
-  if (!provider) return { candidates: [], issue: "unconfigured" as const };
+  if (!provider) return { candidates: [], issue: "unconfigured" as const, detail: "" };
   const issues = new Set<SubtitleSearchIssue>();
+  const failures = new Set<string>();
+  const reasons = new Map([
+    ["timeout", "查询超时"], ["rate_limited", "请求过于频繁或额度已用完"],
+    ["network", "无法连接，请检查网络或代理"], ["reset", "连接被重置，请检查代理或稍后重试"],
+    ["dns", "域名解析失败"], ["tls", "安全连接失败"], ["access", "访问被拒绝，请检查凭据或权限"],
+    ["http", "服务返回错误"], ["invalid_response", "返回数据异常"], ["invalid_link", "未返回可用的安全下载链接"],
+  ]);
   const candidates: AssrtCandidate[] = [];
   const append = async (rows: AssrtCandidate[], pending: number) => {
     signal.throwIfAborted();
@@ -89,12 +96,17 @@ export async function searchSubtitleSources(cfg: SubtitleProviderConfig, keyword
     candidates.push(...batch);
     if (pending) await onBatch?.(batch, pending);
   };
-  const all = await provider.search(keyword, (issue = "source_failed") => issues.add(issue), onBatch ? append : undefined);
+  const all = await provider.search(keyword, (issue = "source_failed", source, reason) => {
+    issues.add(issue);
+    const label = source === "assrt" ? "射手网" : source === "subdl" ? "SubDL" : source === "connector" ? "字幕连接器" : "字幕来源";
+    const explanation = reasons.get(issue === "source_failed" ? reason ?? "" : issue) ?? "查询失败";
+    failures.add(label + "：" + explanation);
+  }, onBatch ? append : undefined);
   if (!onBatch) await append(all, 0);
   signal.throwIfAborted();
   if (timer.aborted) issues.add("timeout");
   const issue = (["rate_limited", "timeout", "source_failed"] as const).find(i => issues.has(i));
-  return { candidates, issue };
+  return { candidates, issue, detail: [...failures].join("；") };
 }
 
 export async function trackedSubtitleTarget(repo: WorkflowRepository, accountId: string, target: SubtitleTarget) {
