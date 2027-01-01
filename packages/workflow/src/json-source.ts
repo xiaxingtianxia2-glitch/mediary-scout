@@ -116,6 +116,9 @@ export function mapJsonSourceReply(definition: JsonSourceDefinition, raw: unknow
       const value = get(row, path);
       if (value != null) hit[key] = value;
     }
+    if (definition.id === "haisou_v1") {
+      hit.title = String(hit.title || get(row, "highlightedTitle") || "").replace(/<[^>]*>/g, "");
+    }
     return hit;
   });
   return count > mapped.length ? { status: "degraded", results: mapped, reason: "truncated" } : { status: "ok", results: mapped };
@@ -141,7 +144,9 @@ export async function fetchJsonSource(
     rejectPublicHttpToken: true,
     ...(definition.auth === "bearer" && bearerToken ? { bearerToken } : {}),
     ...(definition.auth === "x-api-key" && bearerToken ? { authHeader: { name: "X-Api-Key", value: bearerToken } } : {}),
-    ...(method === "POST" ? { body: Object.fromEntries(values) }
+    ...(method === "POST" ? { body: definition.id === "haisou_v1" && path === "/api/open/v1/search"
+      ? { ...Object.fromEntries(values), searchIn: "title", page: 1, pageSize: 100 }
+      : Object.fromEntries(values) }
       : { searchParams: new URLSearchParams(values.map(([name, value]) => [name, String(value)])) }),
   });
   const mapped = mapJsonSourceReply(definition, raw);

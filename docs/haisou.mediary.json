@@ -1,0 +1,76 @@
+{
+  "protocol": "mediary-source",
+  "schemaVersion": 1,
+  "id": "haisou_v1",
+  "version": "1.0.0",
+  "name": "海搜 Open API v1",
+  "channels": [
+    "115",
+    "quark",
+    "uc",
+    "123",
+    "tianyi",
+    "guangya"
+  ],
+  "auth": "bearer",
+  "request": {
+    "method": "POST",
+    "path": "/api/open/v1/search",
+    "fields": {
+      "keyword": "query",
+      "channels": "platforms"
+    }
+  },
+  "response": {
+    "success": {
+      "path": "ok",
+      "equals": true
+    },
+    "results": "data.items",
+    "fields": {
+      "channel": "platform",
+      "title": "title",
+      "url": "shareUrl",
+      "password": "sharePwd"
+    }
+  },
+  "samples": [
+    {
+      "expect": "found",
+      "response": {
+        "ok": true,
+        "data": {
+          "items": [
+            {
+              "platform": "115",
+              "title": "$title",
+              "shareUrl": "$share:115"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "expect": "empty",
+      "response": {
+        "ok": true,
+        "data": {
+          "items": []
+        }
+      }
+    },
+    {
+      "expect": "failed",
+      "response": {
+        "ok": false
+      }
+    },
+    {
+      "expect": "failed",
+      "response": {
+        "ok": true,
+        "data": {}
+      }
+    }
+  ]
+}
