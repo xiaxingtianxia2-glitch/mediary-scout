@@ -985,7 +985,7 @@ export function SubtitleManager({
               {!series && !viaHost && <label className="m2-sub-review">
                 <input type="checkbox" checked={aiReview} disabled={!!busy || remaining > 0}
                   onChange={event => setAiReview(event.target.checked)} />
-                <span>查找时用 AI 复核片名<small>向已配置的模型发送片名、年份和候选标题，可能产生费用。</small></span>
+                <span>查找时用 Jev 复核片名<small>向 Jev 候选筛选模型发送片名、年份和候选标题，可能产生费用。</small></span>
               </label>}
               {stage === "looking" && (
                 <p className="m2-sub-wait" role="status">
@@ -1094,7 +1094,7 @@ export function SubtitleManager({
                       <div className="min-w-0 flex-1">
                         <b>{candidate.movieLabel || label}</b>
                         {candidate.movieLabel && <small className="m2-sub-verdict" data-match={candidate.filmMatch}>
-                          {candidate.aiReviewed ? "AI · " : ""}{candidate.filmMatch === "likely" ? (candidate.aiReviewed ? "可能匹配" : "片名年份相符") :
+                          {candidate.matchScore !== undefined ? "Jev " + candidate.matchScore.toFixed(3) + " · " : ""}{candidate.filmMatch === "likely" ? (candidate.aiReviewed ? "可能匹配" : "片名年份相符") :
                             candidate.filmMatch === "different" ? "疑似其他电影" : "待核对"} · {label}
                         </small>}
                         <small title={secondary}>{secondary}</small>

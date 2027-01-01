@@ -1,7 +1,7 @@
 {
   "name": "@media-track/desktop",
   "private": true,
-  "version": "2026.1231.0-personal.6",
+  "version": "2026.1231.0-personal.7",
   "main": "dist/main.js",
   "scripts": {
     "build": "node scripts/verify-cinema.cjs && tsc -p tsconfig.json",

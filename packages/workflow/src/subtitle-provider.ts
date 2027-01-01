@@ -195,7 +195,9 @@ export class AssrtSubtitleProvider {
       const voteScoreRaw = entry["vote_score"];
       const voteScore = typeof voteScoreRaw === "number" ? voteScoreRaw : undefined;
       const releaseSite = publicPart(str(entry["release_site"]).trim());
-      const uploadTime = publicPart(str(entry["upload_time"] ?? (legacy ? entry["uploadtime"] : "")).trim());
+      const timestamp = str(entry["upload_time"] ?? (legacy ? entry["uploadtime"] : "")).trim();
+      const uploadTime = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(timestamp) &&
+        !(this.token.length >= 4 && timestamp.includes(this.token)) ? timestamp : publicPart(timestamp);
       out.push({
         id,
         title,

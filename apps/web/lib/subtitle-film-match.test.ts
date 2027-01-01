@@ -1,9 +1,7 @@
 import { expect, it, vi } from "vitest";
-import type { LanguageModel } from "ai";
+
 import { movieIdentity, reviewMovieLabels } from "./subtitle-film-match";
 
-const generate = vi.hoisted(() => vi.fn());
-vi.mock("ai", () => ({ generateText: generate }));
 const target = { title: "浪潮", original: "Die Welle", year: 2008 };
 const identify = (s: string) => movieIdentity(s, target, ["hidden-key"]);
 
@@ -20,16 +18,16 @@ it("distinguishes translated namesakes, release names and missing evidence", () 
   expect(identify("hidden-key").movieLabel).toBe("片名未知");
   expect(identify("https://example.org/film").movieLabel).toBe("片名未知");
 });
-it("submits only cleaned labels, retains year conflicts and rejects malformed reviews atomically", async () => {
-  const rows = [identify("Die Welle (2008)"), identify("Waves (2019)"), identify("另一部"), identify("hidden-key")];
-  const model = {} as LanguageModel;
+it("reviews all known labels atomically and keeps uncertain matches visible", async () => {
+  const rows = ["Die Welle (2008)", "Waves (2019)", "另一部", "hidden-key", "Die Welle", "浪潮", "Die Welle 2008"].map(identify);
+  const judgeCandidates = vi.fn().mockResolvedValueOnce({ scores: { 0: 0.01 } })
+    .mockResolvedValueOnce({ scores: { 0: 0.99, 1: 1, 2: 0.01, 3: 0.9, 4: 0.2, 5: 0.01 } });
   const signal = new AbortController().signal;
-  generate.mockResolvedValueOnce({ text: '["different","invalid"]' });
-  expect(await reviewMovieLabels(rows, target, model, signal)).toBe(false);
-  expect(rows[0]?.filmMatch).toBe("likely");
-  generate.mockResolvedValueOnce({ text: '["likely","different"]' });
-  expect(await reviewMovieLabels(rows, target, model, signal)).toBe(true);
-  expect(rows.map(x => x.filmMatch)).toEqual(["likely","different","different","unknown"]);
-  expect(generate.mock.calls[1]![0].prompt).not.toMatch(/hidden-key|Waves/);
-  expect(await reviewMovieLabels(rows, target, null, signal)).toBe(false);
+  expect(await reviewMovieLabels(rows, target, undefined, signal)).toBe(false);
+  expect(await reviewMovieLabels(rows, target, { judgeCandidates }, signal)).toBe(false);
+  expect(rows[0]?.aiReviewed).toBeUndefined();
+  expect(await reviewMovieLabels(rows, target, { judgeCandidates }, signal)).toBe(true);
+  expect(rows.map(x => x.filmMatch)).toEqual(["likely","different","different","unknown","likely","unknown","unknown"]);
+  expect(JSON.stringify(judgeCandidates.mock.calls)).not.toContain("hidden-key");
+  expect(rows[1]?.matchScore).toBe(1);
 });

@@ -31,7 +31,7 @@ import {
   serializeLocalSubtitle,
 } from "../../../../lib/subtitle-api-auth";
 import { movieIdentity, reviewMovieLabels, type FilmIdentity } from "../../../../lib/subtitle-film-match";
-import { getAccountScopedSettings, getAgentModelForSearch, getWorkflowRepository } from "../../../../lib/workflow-runtime";
+import { getAccountScopedSettings, resolveJevJudge, getWorkflowRepository } from "../../../../lib/workflow-runtime";
 
 const MAX_ASSRT_JSON_BODY_BYTES = 64 * 1024;
 
@@ -114,9 +114,9 @@ export async function GET(request: NextRequest) {
       const notes = issue ? [detail || "部分字幕来源未能完成查询。"] : [];
       if (ai && items.length) {
         try {
-          const model = await getAgentModelForSearch(getAccountScopedSettings(auth.accountId, repository));
+          const model = await resolveJevJudge(getAccountScopedSettings(auth.accountId, repository));
           const reviewed = await reviewMovieLabels(items as FilmIdentity[], target, model, bound);
-          notes.push(reviewed ? "AI 已复核候选片名，年份明显不同的结果由本地规则折叠。" : "未获得 AI 判断，已保留本地判断结果。");
+          notes.push(reviewed ? "Jev 已复核候选片名，年份明显不同的结果由本地规则折叠。" : "未获得 Jev 判断，已保留本地结果。请检查 Jev 候选筛选设置。");
         } catch { notes.push("AI 复核暂不可用，已保留本地判断结果。"); }
         if (bound.aborted) return subtitleError("partition_changed");
       }
