@@ -537,4 +537,46 @@ describe("SubtitleManager OCR regression guards", () => {
     expect(bodies).toMatchObject([{ op:"versions", ref }, { ref:selected }]);
   });
 
+
+  it("keeps results, skips folded rows, retries only failures and supports consecutive picks", async () => {
+    const cap = baseCap();
+    const ids: number[] = [];
+    const props = baseProps({ capabilities: cap });
+    fetchMock.mockImplementation(async (input, init) => {
+      if (String(input).startsWith("/api/subtitles/assrt?")) return Response.json({
+        candidates: [1,2,3].map(id => ({ id, source:"assrt", title:"release" + id, lang:"中文",
+          filmMatch:id === 3 ? "different" : "likely" })), capabilities:cap });
+      if (String(input) === "/api/subtitles/assrt") {
+        ids.push(JSON.parse(String(init?.body)).candidateId);
+        if (ids.length === 1) return Response.json({ ok:false, error:"文件损坏" }, { status:422 });
+        return Response.json({ ok:true, landedCount:1, subtitles:[] });
+      }
+      return Response.json({ capabilities:cap, subtitles:[] });
+    });
+    const render = () => harness.render(() => SubtitleManager(props));
+    const click = (name: string) => {
+      const btn = find<ComponentProps<"button">>(render(), n => findText(n) === name && typeof n.props.onClick === "function");
+      expect(btn, name).toBeDefined();
+      expect(btn?.props.disabled).not.toBe(true);
+      btn!.props.onClick!({} as React.MouseEvent<HTMLButtonElement>);
+    };
+    find<ComponentProps<"form">>(render(), n => n.type === "form")!.props.onSubmit!({preventDefault(){}} as React.SubmitEvent<HTMLFormElement>);
+    await vi.waitFor(() => expect(findText(render())).toContain("显示 2 份"));
+    click("全选当前列表");
+    click("批量添加（2）");
+    await vi.waitFor(() => expect(findText(render())).toContain("1 份失败"));
+    expect(ids).toEqual([1,2]);
+    expect(findText(render())).toContain("文件损坏");
+    click("批量添加（1）");
+    await vi.waitFor(() => expect(findText(render())).toContain("批量添加（0）"));
+    click("展开疑似其他电影（1）");
+    click("选用");
+    await vi.waitFor(() => expect(findText(render())).toContain("已导入 1 份字幕"));
+    expect(ids).toEqual([1,2,1,3]);
+    click("查看已添加");
+    click("返回搜索结果（3）");
+    expect(ids).toHaveLength(4);
+    expect(findText(render())).toContain("release1");
+    expect(findText(render())).toContain("release3");
+  });
 });

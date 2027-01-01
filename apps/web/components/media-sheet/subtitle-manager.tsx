@@ -82,7 +82,7 @@ const ALLOWED_EXT_RE = /\.(srt|ass|ssa|vtt|sup|zip)$/i;
 
 const codeFor = (season: number, episode: number) =>
   `S${String(season).padStart(2, "0")}E${String(episode).padStart(2, "0")}`;
-const candidateKey = (item: Candidate) => ("ref" in item ? item.ref : String(item.id));
+const candidateKey = (item: Candidate) => ("ref" in item ? item.ref : JSON.stringify([item.source ?? "assrt", item.id, item.externalId, item.version]));
 const sourceLabels = {
   assrt: "射手网",
   subdl: "SubDL",
@@ -253,6 +253,10 @@ export function SubtitleManager({
       ? matchesState.items
       : null;
 
+  const [picks, setPicks] = useState<Candidate[]>([]);
+  const [added, setAdded] = useState<string[]>([]);
+  const [failures, setFailures] = useState<Record<string, string>>({});
+  const [progressText, setProgressText] = useState("");
   const otherCount = matches?.filter(item => item.filmMatch === "different").length ?? 0;
   const shown = matches?.filter(item => showOther || item.filmMatch !== "different") ?? [];
   const updateCap = useCallback(
@@ -473,7 +477,7 @@ export function SubtitleManager({
     setSearchError(null);
     const importing = action === "upload" || action.startsWith("import") || action === "resume";
     if (action === "search") setStage("looking");
-    else if (importing) setStage("importing");
+    else if (importing && !action.startsWith("import")) setStage("importing");
     let hasPage = false;
     try {
       const headers = new Headers(init.headers);
@@ -500,7 +504,11 @@ export function SubtitleManager({
           action === "resume", () => { if (current()) setChecking(true); })
         : await read();
       if (ctrl.signal.aborted || seq !== generationRef.current || activeScopeRef.current !== initiatedScope) return;
-      if (data?.capabilities) updateCap(data.capabilities);
+      if (data?.capabilities) {
+        updateCap(data.capabilities);
+        if (action.startsWith("import") && (data.capabilities.hostEpoch !== cap.hostEpoch ||
+          data.capabilities.lookupMode === "none" || data.capabilities.availability === "restricted")) return;
+      }
       if (action === "versions" && meta?.packageKey) {
         if (!response.ok || data.ok === false || !data.candidates?.length) {
           setError(data.error ?? "这份合集没有可选版本，请换一个来源。");
@@ -511,6 +519,11 @@ export function SubtitleManager({
         if (hasPage && data?.code !== "partition_changed") {
           setNotice("另一来源未能完成查询，已找到的字幕仍可选用。");
           return;
+        }
+        if (action.startsWith("import") && !["unconfigured", "offline", "unsupported", "partition_changed", "restricted"].includes(data?.code ?? "")) {
+          const failure = data?.error || (response.status === 422 ? "未找到匹配的台词或集号" :
+            response.status === 413 ? "文件过大" : "添加失败，请重试");
+          return { success: false, message: failure };
         }
         if (series && (data?.ambiguous?.length || data?.unmatched?.length)) {
           setError("没能确认集号，请选中对应的一集再导入单个文件。");
@@ -618,6 +631,9 @@ export function SubtitleManager({
       ]
         .filter(Boolean)
         .join(" · ");
+      if (action.startsWith("import")) {
+        return { success: true, message: outcomeMessage };
+      }
       setMatchesState(null);
       setReadyOutcome({
         display: selected?.ext ? `${selected.title || "外挂字幕"} · ${selected.ext.toUpperCase()}` : meta?.displayName || "字幕文件",
@@ -639,7 +655,7 @@ export function SubtitleManager({
           importing ? "暂时无法确认收录结果，恢复连接后会按原请求核对。" : "暂时无法完成操作，请稍后重试。";
         if (action === "search") setSearchError({ code: "network", message });
         else setError(message);
-        setStage("browse");
+        if (!action.startsWith("import")) setStage("browse");
       }
     } finally {
       if (isVersions) {
@@ -697,6 +713,10 @@ export function SubtitleManager({
     setMatchesState(null);
     setVersions(null);
     setShowOther(false);
+    setPicks([]);
+    setAdded([]);
+    setFailures({});
+    setProgressText("");
     const params = new URLSearchParams({ q, tmdbId: String(tmdbId), mediaType });
     if (!series && !viaHost) {
       params.set("filmTitle", title);
@@ -727,10 +747,57 @@ export function SubtitleManager({
           tmdbId, mediaType, candidateId: item.id, source: item.source, externalId: item.externalId, version: item.version,
           ...hints.current, ...(series ? { seasonNumber, allowedSeasons: [seasonNumber], matchEpisodeCode: targetCode } : {}),
         };
-    void request(inspect ? "versions" : `import${key}`, "/api/subtitles/assrt", {
+    return request(inspect ? "versions" : `import${key}`, "/api/subtitles/assrt", {
       method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ ...body, ...(inspect ? { op: "versions" } : {}) }),
     }, { displayName, ...(inspect ? { packageKey: key } : {}) });
+  }
+
+  function pickBox(item: Candidate) {
+    const key = candidateKey(item);
+    return <input type="checkbox" className="m2-sub-check" aria-label={`勾选 ${item.movieLabel || item.title} ${item.lang}`}
+      disabled={!!busy || added.includes(key)}
+      checked={picks.some(p => candidateKey(p) === key)}
+      onChange={e => {
+        const checked = e.target.checked;
+        setPicks(prev => checked ? [...prev, item] : prev.filter(p => candidateKey(p) !== key));
+      }} />;
+  }
+
+  async function addCandidates(items: Candidate[]) {
+    if (busy || !items.length || (pending.current && pending.current !== searchRequest.current)) return;
+    if (pendingSubtitleRequest(storageKey)) {
+      setError("上一份字幕还在核对，请先确认导入结果。");
+      void request("resume", listPath, {});
+      return;
+    }
+    let completed = 0;
+    let failed = 0;
+    let message = "";
+    for (const item of items) {
+      const key = candidateKey(item);
+      setProgressText(`正在添加 ${completed + failed + 1} / ${items.length}`);
+      const result = await candidateAction(item);
+      if (activeScopeRef.current !== viewScope) return;
+      if (!result) {
+        setProgressText("已暂停，请核对导入结果。");
+        if (completed) onReload();
+        return;
+      }
+      if (result.success) {
+        completed++;
+        message = result.message;
+        setAdded(prev => [...prev, key]);
+        setPicks(prev => prev.filter(p => candidateKey(p) !== key));
+        setFailures(prev => ({ ...prev, [key]: "" }));
+      } else {
+        failed++;
+        setFailures(prev => ({ ...prev, [key]: result.message }));
+      }
+    }
+    setProgressText(items.length === 1 && completed ? message :
+      `成功 ${completed} 份${failed ? `，${failed} 份失败，可重试` : ""}`);
+    if (completed) onReload();
   }
 
   async function saveInlineSource(ev: React.FormEvent) {
@@ -1049,13 +1116,14 @@ export function SubtitleManager({
                     <button
                       type="button"
                       className="m2-sub-textbtn"
-                      onClick={() => search(originalTitle)}
+                      disabled={!!busy} onClick={() => search(originalTitle)}
                     >
                       用原名查找
                     </button>
                   )}
                   <button
                     type="button"
+                    disabled={!!busy}
                     data-act="hide-results"
                     className="m2-sub-textbtn"
                     onClick={abortAndReset}
@@ -1069,6 +1137,17 @@ export function SubtitleManager({
                 {showOther ? "收起" : "展开"}疑似其他电影（{otherCount}）
               </button>}
               {!shown.length && otherCount > 0 && !remaining && <p className="m2-sub-status">没有明显匹配的字幕。可展开核对，或换用原片名查找。</p>}
+              {!!matches.length && <div className="m2-sub-batch">
+                <button type="button" className="m2-sub-textbtn" disabled={!!busy || !shown.some(c => !added.includes(candidateKey(c)))}
+                  onClick={() => setPicks(prev => [...prev, ...shown.filter(c => !added.includes(candidateKey(c)) &&
+                    !prev.some(p => candidateKey(p) === candidateKey(c)))])}>全选当前列表</button>
+                <button type="button" className="m2-sub-textbtn" disabled={!!busy || !picks.length}
+                  onClick={() => setPicks([])}>清空勾选</button>
+                <Button type="button" variant="primary" size="sm" disabled={!!busy || remaining > 0 || !picks.length}
+                  onClick={() => void addCandidates(picks)}>批量添加（{picks.length}）</Button>
+                <button type="button" className="m2-sub-textbtn" disabled={!!busy || remaining > 0} onClick={() => setStage("browse")}>查看已添加</button>
+              </div>}
+              {progressText && <p className="m2-sub-status" role="status">{progressText}</p>}
               <div className="m2-sub-list">
               {shown.map((candidate) => {
                 const key = candidateKey(candidate);
@@ -1088,6 +1167,7 @@ export function SubtitleManager({
                 return (
                   <div key={key}>
                     <div className="m2-sub-candidate">
+                      {pickBox(candidate)}
                       <span className="m2-sub-badge" aria-hidden="true">
                         {format ? format.toUpperCase() : <Captions size={17} />}
                       </span>
@@ -1098,11 +1178,12 @@ export function SubtitleManager({
                             candidate.filmMatch === "different" ? "疑似其他电影" : "待核对"} · {label}
                         </small>}
                         <small title={secondary}>{secondary}</small>
+                        {failures[key] && <small role="alert">{failures[key]}</small>}
                       </div>
                       <div className="m2-sub-pick">
                         <Button variant="secondary" size="sm" className="h-8 shrink-0 px-3.5"
-                          disabled={Boolean(busy)} onClick={() => candidateAction(candidate)}>
-                          选用
+                          disabled={!!busy || remaining > 0 || added.includes(key)} onClick={() => void addCandidates([candidate])}>
+                          {added.includes(key) ? "已添加" : busy === "import" + key ? "添加中" : failures[key] ? "重试" : "选用"}
                         </Button>
                         {canInspect && <button type="button" className="m2-sub-textbtn" disabled={Boolean(busy)}
                           aria-expanded={!!expanded} onClick={() => candidateAction(candidate, true)}>
@@ -1113,15 +1194,19 @@ export function SubtitleManager({
                     {expanded && <div role="group" aria-label="包内版本" className="m2-sub-versions">
                       {expanded.map((item, index) => {
                         const heading = [item.lang || "外挂字幕", item.format?.toUpperCase()].filter(Boolean).join(" · ");
-                        return <button type="button" key={item.version ?? candidateKey(item)}
-                          disabled={Boolean(busy)} aria-label={`选用 ${heading}`} onClick={() => candidateAction(item)}>
+                        const versionKey = candidateKey(item);
+                        return <div className="flex items-center gap-2" key={versionKey}>
+                          {pickBox(item)}
+                          <button type="button" disabled={!!busy || added.includes(versionKey)} aria-label={`选用 ${heading}`} onClick={() => void addCandidates([item])}>
                           <span className="min-w-0 flex-1">
                             <b>{heading}</b>
                             <small>{[index === 0 && "推荐", item.title !== item.lang && item.title,
                               item.matched && "与当前片源匹配"].filter(Boolean).join(" · ")}</small>
                           </span>
-                          <span>选用</span>
-                        </button>;
+                          <span>{added.includes(versionKey) ? "已添加" : failures[versionKey] ? "重试" : "选用"}</span>
+                        </button>
+                        {failures[versionKey] && <small role="alert">{failures[versionKey]}</small>}
+                        </div>;
                       })}
                     </div>}
                   </div>
@@ -1145,6 +1230,10 @@ export function SubtitleManager({
             }}
           />
 
+          {stage === "browse" && !!matches?.length && (
+            <button type="button" className="m2-sub-textbtn" disabled={!!busy}
+              onClick={() => setStage("matches")}>返回搜索结果（{matches.length}）</button>
+          )}
           {stage !== "matches" && stage !== "looking" && cap.canUpload && (
             <section className="m2-sub-upload">
               <button

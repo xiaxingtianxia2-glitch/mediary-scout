@@ -1624,3 +1624,23 @@
 .m2-sub-other { margin-bottom: 10px; }
 .m2-sub-candidate .m2-sub-verdict[data-match="likely"] { color: var(--m2-accent-text); }
 .m2-sub-candidate .m2-sub-verdict[data-match="different"] { color: #da9c55; }
+.m2-sub-batch {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: center;
+  margin: 10px 0;
+}
+.m2-sub-check {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  cursor: pointer;
+  accent-color: var(--m2-accent-text);
+}
+.m2-sub-batch button:disabled, .m2-sub-check:disabled { opacity: .55; cursor: default; }
+.m2-sub-candidate small[role="alert"] { color: #da9c55; white-space: normal; }
+@media (max-width: 520px) {
+  .m2-sub-candidate { gap: 8px; }
+  .m2-sub-candidate .m2-sub-badge { display: none; }
+}
