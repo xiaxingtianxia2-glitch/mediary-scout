@@ -148,14 +148,25 @@ export class AssrtSubtitleProvider {
     const out: AssrtCandidate[] = [];
     for (const entry of subs) {
       if (!isRecord(entry)) continue;
-      const id = entry["id"];
+      // ASSRT interleaves legacy file records with canonical subtitle packages.
+      // fileid is accepted by /sub/detail. Keep synthetic provider IDs out.
+      const legacy = entry["id"] == null;
+      const fileId = str(entry["fileid"]);
+      const id = legacy && /^[1-9]\d{0,8}$/.test(fileId) ? Number(fileId) : entry["id"];
       if (typeof id !== "number" || !Number.isSafeInteger(id) || id <= 0) continue;
       const nativeName = str(entry["native_name"]).trim();
       const videoName = str(entry["videoname"]).trim();
       const publicPart = (s: string) => safeSubtitleLabel(s, 512) && !(this.token.length >= 4 && s.includes(this.token)) ? s : "";
       const publicTitlePart = (s: string) => publicPart(normalizeTitleColons(s));
-      const title = cleanSubtitleTitle(publicTitlePart(nativeName), publicTitlePart(videoName)) || "射手网字幕";
+      const legacyName = legacy ? [entry["video_chinese_name"], entry["m_title"], entry["sub_name"]]
+        .map(value => publicTitlePart(str(value).split("/")[0]!.trim())).find(Boolean) : undefined;
+      const legacyFormat = legacy && /^(?:VobSub|SRT|ASS|SSA|SUP|VTT)$/i.test(str(entry["m_subtype"]))
+        ? str(entry["m_subtype"]) : "";
+      const title = legacyName
+        ? [Array.from(legacyName).slice(0, 74).join(""), legacyFormat && "(" + legacyFormat + ")"].filter(Boolean).join(" ")
+        : cleanSubtitleTitle(publicTitlePart(nativeName), publicTitlePart(videoName)) || "射手网字幕";
       let lang = isRecord(entry["lang"]) ? cleanSubtitleTitle(publicPart(str(entry["lang"]["desc"]).trim())) : "";
+      if (!lang && legacy) lang = publicPart(str(entry["m_lang"]).replace(/&nbsp;/gi, " ").trim());
       const descriptors = Array.isArray(entry["filelist"]) ? entry["filelist"].slice(0, 120).flatMap(file => {
         const name = isRecord(file) ? publicPart(str(file["f"]).trim()) : "";
         const format = subtitleFormat(name);
@@ -184,7 +195,7 @@ export class AssrtSubtitleProvider {
       const voteScoreRaw = entry["vote_score"];
       const voteScore = typeof voteScoreRaw === "number" ? voteScoreRaw : undefined;
       const releaseSite = publicPart(str(entry["release_site"]).trim());
-      const uploadTime = str(entry["upload_time"]).trim();
+      const uploadTime = publicPart(str(entry["upload_time"] ?? (legacy ? entry["uploadtime"] : "")).trim());
       out.push({
         id,
         title,

@@ -170,3 +170,33 @@ it("strips SubDL API parameters before caching or presenting candidates and uses
     expect(sanitizeSubdlExternalPath(bad + path + "?api_key=x")).toBeNull();
   }
 });
+
+it("keeps legacy ASSRT fileid packages even when VobSub metadata hides SRT files", async () => {
+  const fetchJson = vi.fn(async (url: string) => url.includes("/sub/detail") ?
+    { status: 0, sub: { subs: [{ id: 123456, filelist: [{ f: "movie.srt", url: "https://example.org/movie.srt" }] }] } } :
+    { status: 0, sub: { subs: [
+      { fileid: "123456", video_chinese_name: "影片名 (1961)/外文名", m_lang: "英&nbsp;繁", m_subtype: "VobSub", videoname: "R3" },
+      { id: 123457, fileid: "123456", native_name: "标准条目" },
+    ] } });
+  const provider = new AssrtSubtitleProvider({ token: "fixture-token", fetchJson });
+  const warn = vi.fn();
+  const rows = await provider.search("影片名", warn);
+  expect(rows).toMatchObject([{ id: 123456, title: "影片名 (1961) (VobSub)", lang: "英 繁" }, { id: 123457 }]);
+  expect(warn).not.toHaveBeenCalled();
+  expect(await provider.detail(rows[0]!.id)).toMatchObject([{ filename: "movie.srt" }]);
+  expect(new URL(fetchJson.mock.calls[1]![0]).searchParams.get("id")).toBe("123456");
+});
+
+it("ignores unsafe legacy identifiers and protects source credentials", async () => {
+  const provider = new AssrtSubtitleProvider({ token: "fixture-token", fetchJson: async () => ({
+    status: 0, sub: { subs: [
+      ...["0", "-1", "42abc", "1e3", "3000000001", "3.5", " 123"].map(fileid => ({ fileid })),
+      { fileid: "123", m_title: "fixture-token", m_lang: "fixture-token", sub_name: "name.srt" },
+    ] },
+  }) });
+  const warn = vi.fn();
+  const rows = await provider.search("test", warn);
+  expect(rows.map(x => x.id)).toEqual([123]);
+  expect(JSON.stringify(rows)).not.toContain("fixture-token");
+  expect(warn).toHaveBeenCalledWith("source_failed", "assrt", "missing_id");
+});
