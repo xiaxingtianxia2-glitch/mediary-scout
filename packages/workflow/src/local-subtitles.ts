@@ -12,6 +12,8 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { proxySubtitleFile } from "./assrt-transport.js";
+import { readAssrtRar } from "./subtitle-rar.js";
 import http from "node:http";
 import https from "node:https";
 import path from "node:path";
@@ -488,7 +490,17 @@ export async function downloadExternalSubtitleBytes(
     const parsed = new URL(currentUrl);
     const transport = parsed.protocol === "https:" ? https : http;
 
-    const response = await new Promise<{
+    const timeout = AbortSignal.timeout(Math.min(9000, remainingMs));
+    const proxied = options.source === "assrt" || options.source === "subdl"
+      ? await proxySubtitleFile(parsed, maxBytes, options.signal ? AbortSignal.any([options.signal, timeout]) : timeout)
+        .catch(error => {
+          options.signal?.throwIfAborted();
+          if (error instanceof Error && error.message.startsWith("LOCAL_SUBTITLE_DOWNLOAD_FAILED")) throw error;
+          return undefined;
+        }) : undefined;
+    const directMs = deadlineMs - Date.now();
+    if (!proxied && directMs <= 0) throw new Error(errorPrefix + ": download timed out");
+    const response = proxied ?? await new Promise<{
       status: number;
       location: string | null;
       contentEncoding: string | undefined;
@@ -517,7 +529,7 @@ export async function downloadExternalSubtitleBytes(
           },
           agent: false,
           lookup: guardedLookup,
-          timeout: remainingMs,
+          timeout: directMs,
           ...(options.signal ? { signal: options.signal } : {}),
         },
         (res) => {
@@ -571,7 +583,7 @@ export async function downloadExternalSubtitleBytes(
 
       timer = setTimeout(() => {
         req.destroy(new Error(`${errorPrefix}: download timed out`));
-      }, remainingMs);
+      }, directMs);
 
       req.on("timeout", () => {
         req.destroy(new Error(`${errorPrefix}: download timed out`));
@@ -1476,6 +1488,7 @@ export async function ingestAssrtSubtitlePackage(input: SubtitlePackageInput & {
     }
   }
   let extraSkippedFromRanking = 0;
+  let archive: Promise<Buffer> | undefined;
   const attemptOne = async ({ file, cleanName, target }: typeof ranked[number]) => {
     const availableBudget = MAX_ZIP_TOTAL_EXTRACTED_BYTES - committedBytes - reservedBytes;
     if (availableBudget <= 0) {
@@ -1501,7 +1514,16 @@ export async function ingestAssrtSubtitlePackage(input: SubtitlePackageInput & {
         const attemptUrl = initialRefreshedUrl || file.url;
         const options = { maxBytes: perFileCap, timeoutMs: SUBTITLE_DOWNLOAD_TIMEOUT_MS };
         try {
-          data = await fetcher(attemptUrl, options);
+          if (effectiveSource === "assrt" && file.rarUrl && process.platform === "win32" &&
+              /^https?:\/\/file\d{1,2}\.assrt\.net\//i.test(file.rarUrl)) {
+            try {
+              archive ??= fetcher(file.rarUrl, { ...options, maxBytes: MAX_SUBTITLE_ARCHIVE_BYTES });
+              data = await readAssrtRar(await archive, file.filename, perFileCap, input.signal);
+            } catch {
+              input.signal?.throwIfAborted();
+              data = await fetcher(attemptUrl, options);
+            }
+          } else data = await fetcher(attemptUrl, options);
         } catch (firstErr) {
           if (initialRefreshedUrl || !input.refreshFiles || !isLikelyExpiredDownloadError(firstErr)) throw firstErr;
           const freshUrl = (await refreshUrlMap()).get(file.filename);

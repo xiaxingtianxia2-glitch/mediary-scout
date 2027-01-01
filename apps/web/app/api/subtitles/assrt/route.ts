@@ -339,9 +339,19 @@ export async function POST(request: NextRequest) {
     } catch {
       subtitlesPayload = undefined;
     }
-    const friendlyError = result.error?.startsWith("LOCAL_SUBTITLE_INVALID_CONTENT")
-      ? "这份字幕没有匹配的剧集或有效台词，请换一份。"
-      : result.error ? "该版本暂时无法导入，请重新查看版本或改选其他字幕。" : undefined;
+    const reason = result.error ?? "";
+    const httpStatus = /upstream returned HTTP (\d{3})/.exec(reason)?.[1];
+    const friendlyError = !reason ? undefined :
+      reason.startsWith("LOCAL_SUBTITLE_INVALID_CONTENT") ? "这份字幕没有匹配的剧集或有效台词，请换一份。" :
+      httpStatus ? "字幕下载服务器返回 HTTP " + httpStatus + "，请稍后重试。" :
+      /ECONNRESET|UND_ERR_SOCKET|socket hang up/i.test(reason) ? "字幕下载连接被重置，请重试。" :
+      /timed out|timeout/i.test(reason) ? "下载字幕超时，请重试。" :
+      /ENOTFOUND|EAI_AGAIN/.test(reason) ? "无法解析字幕下载域名，请检查网络。" :
+      /LOCAL_SUBTITLE_LIMIT_REACHED/.test(reason) ? "当前影片或剧集的字幕数量已达上限，请先移除不需要的字幕。" :
+      /EACCES|EPERM|ENOSPC|SQLITE/.test(reason) ? "字幕保存失败，请检查本机写入权限和磁盘空间。" :
+      /INVALID_ZIP|ZIP_TOO_LARGE/.test(reason) ? "字幕压缩包损坏或超出大小限制。" :
+      /版本已经变化/.test(reason) ? "所选版本已经变化，请重新查看版本。" :
+      "字幕下载或保存失败，请重试或选择其他版本。";
     return NextResponse.json(
       {
         ok: result.status === "succeeded",

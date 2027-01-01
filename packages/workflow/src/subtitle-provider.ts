@@ -68,6 +68,7 @@ export interface AssrtSubtitleFile {
   /** Empty for inline subtitle files: these must never initiate an external download. */
   url: string;
   inlineText?: string;
+  rarUrl?: string;
 }
 
 export interface SubtitleCandidateRef {
@@ -231,11 +232,12 @@ export class AssrtSubtitleProvider {
     const filelist = record["filelist"];
     if (Array.isArray(filelist) && filelist.length > 0) {
       const files: AssrtSubtitleFile[] = [];
+      const rarUrl = /\.rar$/i.test(str(record["filename"])) ? str(record["url"]).trim() : "";
       for (const item of filelist) {
         if (!isRecord(item)) continue;
         const filename = str(item["f"]).trim();
         const fileUrl = str(item["url"]).trim();
-        if (filename && fileUrl) files.push({ filename, url: fileUrl });
+        if (filename && fileUrl) files.push({ filename, url: fileUrl, ...(rarUrl ? { rarUrl } : {}) });
       }
       if (files.length > 0) return files;
     }

@@ -64,3 +64,20 @@ it("never retries HTTP errors, quota replies, cancellations, certificate errors 
   await expect(fetchAssrt(url, signal)).rejects.toBe(reset);
   expect(request).not.toHaveBeenCalled();
 });
+
+it("pins QuickQ downloads to public DNS answers and keeps the SubDL key out of DNS", async () => {
+  const { proxySubtitleFile } = await import("../src/assrt-transport.js");
+  const target = new URL("https://dl.subdl.com/sample.zip?api_key=fixture");
+  const signal = new AbortController().signal;
+  request.mockResolvedValueOnce({ statusCode: 200, body: { json: async () => ({ Status: 0, Answer: [
+    { type: 5, name: "dl.subdl.com.", data: "files.example." },
+    { type: 1, name: "files.example.", data: "1.1.1.1", TTL: 15 },
+  ] }) } }).mockResolvedValueOnce({ statusCode: 200, headers: {}, body: { arrayBuffer: async () => new Uint8Array([1,2]) } });
+  expect((await proxySubtitleFile(target, 64, signal))?.body.length).toBe(2);
+  expect(request.mock.calls[0]![0].path).toBe("/dns-query?name=dl.subdl.com&type=A");
+  expect(request.mock.calls[1]![0]).toMatchObject({ origin: "https://1.1.1.1", headers: {host:"dl.subdl.com"} });
+  for (const url of ["http://dl.subdl.com/a", "https://dl.subdl.com.evil.test/a", "https://127.0.0.1/a"]) {
+    expect(await proxySubtitleFile(new URL(url), 64, signal)).toBeUndefined();
+  }
+  expect(request).toHaveBeenCalledTimes(2);
+});

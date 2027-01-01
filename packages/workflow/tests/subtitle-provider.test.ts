@@ -140,3 +140,12 @@ describe("AssrtSubtitleProvider.search — community-pick evidence fields", () =
     expect(Object.keys(out[0]!).sort()).toEqual(["id", "lang", "title"]);
   });
 });
+
+it("preserves the RAR download for named ASSRT subtitles when individual downloads fail", async () => {
+  const provider = new AssrtSubtitleProvider({ token:"fixture", fetchJson:fakeFetch({
+    "sub/detail": { status:0, sub:{ subs:[{ filename:"release.rar", url:"http://file1.assrt.net/pack",
+      filelist:[{ f:"release.srt", url:"http://file1.assrt.net/file" }] }] } },
+  }) });
+  expect(await provider.detail(1)).toEqual([{ filename:"release.srt", url:"http://file1.assrt.net/file",
+    rarUrl:"http://file1.assrt.net/pack" }]);
+});
