@@ -53,6 +53,10 @@ vi.mock("../../../../lib/library-catalog", async (importOriginal) => ({
 }));
 
 vi.mock("../../../../lib/workflow-runtime", () => ({
+  getLocalTmdbImageCache: () => ({
+    headMeta: async (_size: string, file: string) =>
+      ({ kind: file === "local-tv-14223-S00E01.jpg" ? "ok" : "not_found" }),
+  }),
   getCurrentAccountId: async () => mockAccountId,
   isRemoteRequest: () => mockRemoteRequest,
   resolveGlobalWorkspace: async () => ({ connectedStorageId: null }),
@@ -776,6 +780,25 @@ describe("GET /api/media/[tmdbId] subtitle formatting & progress alignment", () 
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("uses an available local still for an imported special and leaves missing art empty", async () => {
+    mockDetailResult = {
+      kind: "tv", tmdbId: 14223, title: "Specials", overview: "", acquiring: false,
+      seasons: [{
+        seasonNumber: 0, tracked: true, totalEpisodes: 2, latestAiredEpisode: 2,
+        episodes: ["S00E01", "S00E02"].map(episodeCode => ({
+          episodeCode, obtained: true, title: episodeCode, verifiedFileCount: 1, airStatus: "aired",
+        })),
+      }],
+    };
+    const res = await GET(new NextRequest("http://localhost:3300/api/media/14223?t=tv"), {
+      params: Promise.resolve({ tmdbId: "14223" }),
+    });
+    expect((await res.json()).view.seasons[0].episodes).toMatchObject([
+      { episodeCode: "S00E01", stillPath: "/local-tv-14223-S00E01.jpg" },
+      { episodeCode: "S00E02", stillPath: null },
+    ]);
   });
 
   it("builds untracked season preview rows and trusts air dates over the episode count", async () => {

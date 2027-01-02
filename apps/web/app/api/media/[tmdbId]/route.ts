@@ -47,6 +47,7 @@ import {
 } from "../../../../lib/library-catalog";
 import {
   ensureVirtualEmbyTmdbEnrichment,
+  getLocalTmdbImageCache,
   getCurrentAccountId,
   getWorkflowRepository,
   isRemoteRequest,
@@ -464,6 +465,21 @@ export async function GET(
   const today = todayInShanghai();
 
   const backdropPath = view.backdropPath || titleEnrichment?.backdropPath || null;
+  // Season zero holds title metadata in the enrichment cache. Imported specials
+  // can supply their own stills under image-cache/specials/local-tv-<id>-S00E01.jpg.
+  const specialStills = new Map<string, string>();
+  if (!demo && view.kind === "tv") {
+    const specials = view.seasons.find(s => s.seasonNumber === 0 && s.tracked);
+    if (specials) {
+      const cache = getLocalTmdbImageCache();
+      await Promise.all(specials.episodes.map(async ep => {
+        if (!ep.obtained || !/^S00E\d+$/.test(ep.episodeCode)) return;
+        const file = `local-tv-${tmdbId}-${ep.episodeCode}.jpg`;
+        const head = await cache.headMeta("w342", file);
+        if (head.kind === "ok") specialStills.set(ep.episodeCode, `/${file}`);
+      }));
+    }
+  }
   const coverage: AggregateSeasonInput[] = [];
   const enrichedView: DetailView =
     view.kind === "movie"
@@ -526,7 +542,7 @@ export async function GET(
                 displayState,
                 realTitle,
                 airDate,
-                stillPath: tmdbEp?.stillPath ?? null,
+                stillPath: tmdbEp?.stillPath ?? specialStills.get(ep.episodeCode) ?? null,
                 overview: tmdbEp?.overview?.trim() || null,
                 runtimeMinutes: tmdbEp?.runtimeMinutes ?? null,
                 sheetState,

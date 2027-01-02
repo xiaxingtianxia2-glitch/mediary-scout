@@ -89,6 +89,10 @@ export function isAllowedTmdbImageSize(size: string): size is TmdbImageSize {
   return ALLOWED_SIZE_SET.has(size);
 }
 
+function isLocalSpecialStill(fileName: string): boolean {
+  return /^local-tv-\d+-S00E\d+\.jpg$/.test(fileName);
+}
+
 export function isSafeTmdbImageFileName(fileName: string): boolean {
   return SAFE_TMDB_IMAGE_FILE_RE.test(fileName);
 }
@@ -267,7 +271,9 @@ export class LocalTmdbImageCache {
   }
 
   private resolveSafePath(size: TmdbImageSize, fileName: string): string {
-    const resolved = path.resolve(/*turbopackIgnore: true*/ this.rootAbs, size, fileName);
+    // One user-supplied image serves every size, outside the evictable TMDB directories.
+    const directory = isLocalSpecialStill(fileName) ? "specials" : size;
+    const resolved = path.resolve(/*turbopackIgnore: true*/ this.rootAbs, directory, fileName);
     const prefix = this.rootAbs.endsWith(path.sep) ? this.rootAbs : `${this.rootAbs}${path.sep}`;
     if (!resolved.startsWith(prefix)) {
       throw new Error("LOCAL_IMAGE_CACHE_PATH_ESCAPE");
@@ -456,6 +462,7 @@ export class LocalTmdbImageCache {
     const diskHit = await this.headFromDisk(filePath);
     if (this.signal?.aborted) return { kind: "upstream_error" };
     if (diskHit) return diskHit;
+    if (isLocalSpecialStill(fileName)) return { kind: "not_found" };
 
     const key = `${size}/${fileName}`;
     const nfUntil = this.notFoundUntil.get(key);
@@ -682,6 +689,8 @@ export class LocalTmdbImageCache {
     if (diskHit) {
       return diskHit;
     }
+
+    if (isLocalSpecialStill(fileName)) return { kind: "not_found" };
 
     // 2. Short negative cooldown for confirmed-404 images
     const key = `${size}/${fileName}`;

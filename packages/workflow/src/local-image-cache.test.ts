@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,6 +18,20 @@ afterEach(async () => {
 });
 
 describe("LocalTmdbImageCache rate-limit backoff & single-flight", () => {
+  it("serves special stills across sizes without sending missing filenames upstream", async () => {
+    tempDir = await mkdtemp(path.join(tmpdir(), "mediary-special-"));
+    const fetchFn = vi.fn<typeof fetch>();
+    const cache = new LocalTmdbImageCache({ rootDir: tempDir, fetchFn });
+    const file = "local-tv-123-S00E01.jpg";
+    expect(await cache.headMeta("w342", file)).toEqual({ kind: "not_found" });
+    expect(await cache.getOrFetch("w342", file)).toEqual({ kind: "not_found" });
+    await mkdir(path.join(tempDir, "specials"));
+    await writeFile(path.join(tempDir, "specials", file), VALID_PNG);
+    expect(await cache.headMeta("w342", file)).toMatchObject({ kind: "ok", source: "disk" });
+    expect(await cache.getOrFetch("w500", file)).toMatchObject({ kind: "ok", source: "disk" });
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
   it("coalesces 8 concurrent cold misses to 1 upstream fetch and serves subsequent reads from disk", async () => {
     tempDir = await mkdtemp(path.join(tmpdir(), "mediary-img-"));
     const fetchFn = vi.fn<typeof fetch>(async () =>
